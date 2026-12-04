@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Environment files and local overrides
+.env
+.env.*
+*.local
+
+# Test output
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# Logs, editors, operating system
+*.log
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en" data-city="{{slug}}">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{cityName}} 311 Dashboard</title>
+    <meta
+      name="description"
+      content="What people in {{cityName}} report to 311, where, and how fast the city resolves it."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23123047'/%3E%3Cpath d='M4 12V8M8 12V4M12 12V6' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E"
+    />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="container">
+        <nav aria-label="Cities">
+          <ul class="city-picker">
+            {{{cityLinks}}}
+          </ul>
+        </nav>
+        <h1>{{cityName}} 311 Dashboard</h1>
+        <p>
+          What people report to the city’s non-emergency line, where, and how fast it gets resolved.
+        </p>
+        <p>Source: <a href="{{datasetUrl}}">{{datasetName}}, {{publisher}}</a></p>
+        <p>Data as of <time id="data-as-of">…</time></p>
+        <p id="data-age" class="data-age"></p>
+        <form id="source-form" autocomplete="off" {{{sourceHidden}}}>
+          <fieldset class="source">
+            <legend>Data source</legend>
+            <label><input type="radio" name="source" value="snapshot" checked /> Snapshot</label>
+            <label
+              ><input
+                type="radio"
+                id="source-live"
+                name="source"
+                value="live"
+                aria-describedby="source-note"
+              />
+              Live data</label
+            >
+          </fieldset>
+          <p id="source-note" class="source-note">
+            Live data covers the latest days only, not months or comparisons.
+          </p>
+        </form>
+      </div>
+    </header>
+
+    <nav class="site-nav" aria-label="Page sections">
+      <ul class="container">
+        <li><a href="#filters">Filters</a></li>
+        <li><a href="#overview">Overview</a></li>
+        <li><a href="#charts">Charts</a></li>
+        <li><a href="#map">Map</a></li>
+      </ul>
+    </nav>
+
+    <main id="main" class="container" tabindex="-1">
+      <noscript><p class="card">This dashboard needs JavaScript to show its figures.</p></noscript>
+
+      <section id="filters" aria-labelledby="filters-heading">
+        <h2 id="filters-heading">Filters</h2>
+        <form id="filter-form" class="filters" autocomplete="off">
+          <div class="field">
+            <label for="filter-range">Date range</label>
+            <select id="filter-range" name="range"></select>
+          </div>
+          <div class="field">
+            <label for="filter-area" class="capitalize">{{areaLabel}}</label>
+            <select id="filter-area" name="area"></select>
+          </div>
+          <div class="field">
+            <label for="filter-type">Complaint type</label>
+            <select id="filter-type" name="type"></select>
+          </div>
+          <div class="field">
+            <label for="filter-compare">Compare with</label>
+            <select id="filter-compare" name="compare"></select>
+          </div>
+          <button type="reset">Reset filters</button>
+        </form>
+        <div class="status">
+          <p id="status" role="status">Loading data…</p>
+          <progress id="progress" aria-label="Loading live data" hidden></progress>
+        </div>
+        <p id="error" class="error" role="alert"></p>
+      </section>
+
+      <section id="overview" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Overview</h2>
+        <dl class="kpis">
+          <div class="card">
+            <dt>Total requests</dt>
+            <dd id="kpi-total" class="kpi-value">–</dd>
+            <dd id="kpi-total-note" class="note"></dd>
+            <dd id="kpi-total-change" class="change"></dd>
+          </div>
+          <div class="card">
+            <dt>Closed</dt>
+            <dd id="kpi-closed" class="kpi-value">–</dd>
+            <dd id="kpi-closed-note" class="note"></dd>
+          </div>
+          <div class="card">
+            <dt>Closed within 7 days</dt>
+            <dd id="kpi-week" class="kpi-value">–</dd>
+            <dd id="kpi-week-note" class="note"></dd>
+            <dd id="kpi-week-change" class="change"></dd>
+          </div>
+          <div class="card">
+            <dt>Median time to close</dt>
+            <dd id="kpi-median" class="kpi-value">–</dd>
+            <dd id="kpi-median-note" class="note"></dd>
+          </div>
+        </dl>
+        <p class="note">
+          Times cover closed requests only. Slow cases from recent days are still open, so short
+          date ranges look faster than they really are.
+        </p>
+        <p id="compare-note" class="note"></p>
+        <p id="estimate-note" class="note"></p>
+        <p class="note">{{scopeNote}}</p>
+      </section>
+
+      <section id="charts" aria-labelledby="charts-heading">
+        <h2 id="charts-heading">Charts</h2>
+        <div class="chart-grid">
+          <section class="card" aria-labelledby="types-heading">
+            <h3 id="types-heading">Top complaint types</h3>
+            <p id="types-summary" class="note"></p>
+            <div class="chart chart-bars"><canvas id="types-chart" role="img"></canvas></div>
+            <p class="note">{{typesNote}}</p>
+            <details>
+              <summary>
+                View as table<span class="visually-hidden">: top complaint types</span>
+              </summary>
+              <table id="types-table"></table>
+            </details>
+          </section>
+          <div class="chart-column">
+            <section class="card" aria-labelledby="areas-heading">
+              <h3 id="areas-heading">Median hours to close, by {{areaLabel}}</h3>
+              <p id="areas-summary" class="note"></p>
+              <div class="chart chart-bars"><canvas id="areas-chart" role="img"></canvas></div>
+              <p class="note">{{areasNote}}</p>
+              <details>
+                <summary>
+                  View as table<span class="visually-hidden">: median hours by {{areaLabel}}</span>
+                </summary>
+                <table id="areas-table"></table>
+              </details>
+            </section>
+            <section class="card" aria-labelledby="timeline-heading">
+              <h3 id="timeline-heading">Requests per day</h3>
+              <p id="timeline-summary" class="note"></p>
+              <p id="timeline-legend" class="legend" hidden>
+                <span class="legend-current"></span>
+                <span class="legend-earlier"></span>
+              </p>
+              <div class="chart chart-line"><canvas id="timeline-chart" role="img"></canvas></div>
+              <details>
+                <summary>
+                  View as table<span id="timeline-toggle" class="visually-hidden"
+                    >: requests per day</span
+                  >
+                </summary>
+                <table id="timeline-table"></table>
+              </details>
+            </section>
+          </div>
+        </div>
+      </section>
+
+      <section id="map" aria-labelledby="map-heading">
+        <h2 id="map-heading">Map</h2>
+        <p id="map-summary" class="note"></p>
+        <div class="map-grid">
+          <div class="card map-card">
+            <a class="skip-link" href="#after-map">Skip the map</a>
+            <div
+              id="map-canvas"
+              role="application"
+              aria-label="Map of sampled requests. Arrow keys move it, plus and minus zoom. The table after the map has the counts by {{areaLabel}}."
+            ></div>
+            <p id="map-note" class="note" role="status"></p>
+          </div>
+          <div id="after-map" class="card" tabindex="-1">
+            <h3>Requests by {{areaLabel}}</h3>
+            <table id="map-table"></table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <p>
+          An independent project using public data from {{publisher}}. Not affiliated with or
+          endorsed by the city.
+        </p>
+        <p class="note">{{footerNote}}</p>
+      </div>
+    </footer>
+  </body>
+</html>

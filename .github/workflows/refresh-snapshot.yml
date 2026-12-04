@@ -1,0 +1,59 @@
+name: Refresh snapshot
+
+on:
+  schedule:
+    - cron: '17 11 * * 1' # Mondays at 11:17 UTC, after the cities' nightly updates.
+  workflow_dispatch:
+
+permissions:
+  contents: write # To commit the new snapshot.
+  actions: write # To start the deployment.
+
+concurrency:
+  group: refresh-snapshot
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # A city that fails keeps its old files. The others still get published, and the last step
+      # reports the failure.
+      - id: snapshot
+        run: npm run snapshot
+        timeout-minutes: 45
+        continue-on-error: true
+      - name: Check the new snapshots before committing it
+        run: npm test
+      - id: commit
+        name: Commit and push
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/data
+          if git diff --cached --quiet; then
+            echo 'No city has new data.'
+            exit 0
+          fi
+          git commit -m 'Refresh data snapshots'
+          git push
+          echo 'pushed=true' >> "$GITHUB_OUTPUT"
+      # GitHub does not start other workflows for a commit pushed by a workflow, so ask for it.
+      - name: Deploy the new snapshots
+        if: steps.commit.outputs.pushed == 'true'
+        run: gh workflow run deploy.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Report cities that were not updated
+        if: steps.snapshot.outcome == 'failure'
+        run: |
+          echo '::error::At least one city was not updated. The log of "npm run snapshot" says why.'
+          exit 1
