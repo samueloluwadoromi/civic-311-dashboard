@@ -16,6 +16,9 @@ playwright-report/
 test-results/
 blob-report/
 
+# Private notes, never published
+docs/project-guide.md
+
 # Logs, editors, operating system
 *.log
 .DS_Store
