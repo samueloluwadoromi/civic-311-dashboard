@@ -71,6 +71,15 @@ export function formatChange(current: number, earlier: number): string {
   return fromEarlier(change, current > earlier, from);
 }
 
+/** The same for the middle of a sentence that ends with the name of the earlier period. */
+export function formatComparison(current: number, earlier: number): string {
+  if (current === earlier) return 'as many as in';
+  if (earlier === 0) return 'compared with none in';
+  const change = percent.format(Math.abs(current / earlier - 1));
+  if (change === percent.format(0)) return 'about as many as in';
+  return `${change} ${current > earlier ? 'more' : 'fewer'} than in`;
+}
+
 /** How a share differs from an earlier one. Empty when either is unknown. */
 export function formatPointChange(current: number | null, earlier: number | null): string {
   if (current === null || earlier === null) return '';

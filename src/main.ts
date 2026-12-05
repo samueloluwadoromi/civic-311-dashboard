@@ -1,7 +1,7 @@
 import './styles.css';
 import { ALL, type Stats } from './aggregate.ts';
 import { loadLiveView } from './api.ts';
-import { createBarChart, createLineChart, setUpCharts } from './charts.ts';
+import { createBarChart, createLineChart, setUpCharts, type Bar } from './charts.ts';
 import { cities, dataPath, settings, type SocrataCity } from './config.ts';
 import {
   capitalize,
@@ -23,11 +23,19 @@ import {
 import { createMap } from './map.ts';
 import { comparedRange, daysIn, type CityIndex, type Period } from './period.ts';
 import {
+  activeFilters,
   dataAgeNotice,
-  summarizeFilters,
+  readChoices,
   readFilters,
+  setChoices,
   setUpFilters,
+  summarizeFilters,
+  summarizeView,
+  toQuery,
   viewFromPeriod,
+  type AreaMeasure,
+  type AreaStats,
+  type Choices,
   type DashboardView,
   type Filters,
 } from './state.ts';
@@ -51,9 +59,8 @@ const setText = (id: string, text: string) => {
   byId(id, HTMLElement).textContent = text;
 };
 
-const setMeter = (id: string, share: number | null) => {
-  byId(id, HTMLElement).style.setProperty('--share', `${(share ?? 0) * 100}%`);
-};
+const brokenLink =
+  'Part of this link does not exist here or is too old, so those filters are on their usual setting.';
 
 const seeTable = 'The same figures are in the table below.';
 
@@ -62,6 +69,9 @@ const weekShare = ({ week_closed = 0, week_eligible = 0 }: Stats) =>
   toShare(week_closed, week_eligible);
 const formatWeekShare = ({ week_closed = 0, week_eligible = 0 }: Stats) =>
   formatPercent(week_closed, week_eligible);
+
+const noWeekShare = (source: DashboardView['source']) =>
+  source === 'live' ? 'Only in the snapshot' : 'No requests that are at least 7 days old';
 
 function renderOverview({ source, stats, start, end, unit, comparison }: DashboardView): void {
   setText('kpi-total', formatCount(stats.total));
@@ -75,11 +85,9 @@ function renderOverview({ source, stats, start, end, unit, comparison }: Dashboa
   setText('kpi-week', formatWeekShare(stats));
   setText(
     'kpi-week-note',
-    source === 'live'
-      ? 'Only in the snapshot'
-      : stats.week_eligible
-        ? `Of ${formatRequests(stats.week_eligible)} at least 7 days old`
-        : 'No requests that are at least 7 days old',
+    stats.week_eligible
+      ? `Of ${formatCount(stats.week_eligible)} at least 7 days old`
+      : noWeekShare(source),
   );
   setText(
     'kpi-week-change',
@@ -88,8 +96,6 @@ function renderOverview({ source, stats, start, end, unit, comparison }: Dashboa
   const notCompared = comparison ? 'Not compared' : '';
   setText('kpi-closed-change', notCompared);
   setText('kpi-median-change', notCompared);
-  setMeter('kpi-closed-meter', toShare(stats.closed, stats.total));
-  setMeter('kpi-week-meter', weekShare(stats));
   setText('kpi-median', formatDuration(stats.median_hours));
   setText(
     'kpi-median-note',
@@ -128,25 +134,17 @@ const describePeriods = ({ start, end, comparison }: DashboardView) =>
   formatDayRange(start, end) +
   (comparison ? `. Earlier: ${formatDayRange(comparison.start, comparison.end)}` : '');
 
-function createChartRenderer(): (view: DashboardView) => void {
-  setUpCharts();
+function createChartRenderer(onSelect: (bar: Bar) => void): (view: DashboardView) => void {
   const canvas = (id: string) => byId(id, HTMLCanvasElement);
   const table = (id: string) => byId(id, HTMLTableElement);
-  const drawTypes = createBarChart(canvas('types-chart'), {
-    format: (value) => formatCount(value ?? 0),
-    describe: (value) => formatRequests(value ?? 0),
-  });
-  const drawAreas = createBarChart(canvas('areas-chart'), {
-    format: formatHours,
-    describe: formatDuration,
-  });
+  const drawTypes = createBarChart(canvas('types-chart'), onSelect);
   const drawTimeline = createLineChart(canvas('timeline-chart'), {
     format: formatCount,
     describe: formatRequests,
   });
 
   return (view) => {
-    const { source, filters, types, areas, withoutArea, unit, timeline, start, end } = view;
+    const { source, filters, types, unit, timeline, start, end } = view;
     const { comparison } = view;
     const period = formatDayRange(start, end);
     const captionPeriod = describePeriods(view);
@@ -164,8 +162,11 @@ function createChartRenderer(): (view: DashboardView) => void {
     const isSelectedType = (type: string) => type === filters.type;
     drawTypes(
       types.map(({ complaint_type, total }) => ({
+        id: complaint_type,
         label: complaint_type,
         value: total,
+        text: formatCount(total),
+        detail: formatRequests(total),
         selected: isSelectedType(complaint_type),
       })),
       `Bar chart of the top complaint types in ${place}, ${period}. ${seeTable}`,
@@ -182,44 +183,6 @@ function createChartRenderer(): (view: DashboardView) => void {
             : statsCells(source, row)),
         ],
         selected: isSelectedType(row.complaint_type),
-      })),
-    );
-
-    setText(
-      'areas-summary',
-      withoutArea > 0
-        ? `${typeName}. Leaves out ${formatRequests(withoutArea)} with no ${city.areaLabel} recorded.`
-        : `${typeName}.`,
-    );
-    drawAreas(
-      areas.map(({ value, label, median_hours }) => ({
-        label,
-        value: median_hours,
-        selected: value === filters.area,
-      })),
-      `Bar chart of median hours to close by ${city.areaLabel}, ${typeName}, ${period}. ${seeTable}`,
-    );
-    renderTable(
-      table('areas-table'),
-      `${typeName}, ${captionPeriod}`,
-      [
-        capitalize(city.areaLabel),
-        ...(comparison
-          ? ['Median hours', 'Closed within 7 days', 'Earlier within 7 days']
-          : statsColumns(source)),
-      ],
-      areas.map((row, index) => ({
-        cells: [
-          row.label,
-          ...(comparison
-            ? [
-                formatHours(row.median_hours),
-                formatWeekShare(row),
-                formatWeekShare(comparison.areas[index] ?? noStats),
-              ]
-            : statsCells(source, row)),
-        ],
-        selected: row.value === filters.area,
       })),
     );
 
@@ -279,17 +242,132 @@ function createChartRenderer(): (view: DashboardView) => void {
   };
 }
 
+/** One way to compare the areas: its title, its bars and the columns of its table. */
+interface AreaChart {
+  title: string;
+  bar: (stats: Stats) => Pick<Bar, 'value' | 'text' | 'detail'>;
+  columns: string[];
+  cells: (stats: Stats, earlier: Stats | null) => string[];
+  /** Whether the table has figures of the earlier period. */
+  isCompared: boolean;
+}
+
+function describeAreaChart(measure: AreaMeasure, view: DashboardView): AreaChart {
+  const { source, areas, withoutArea, comparison } = view;
+  switch (measure) {
+    case 'requests': {
+      const total = areas.reduce((sum, area) => sum + area.total, withoutArea);
+      return {
+        title: 'Number of requests',
+        bar: (stats) => ({
+          value: stats.total,
+          text: formatCount(stats.total),
+          detail: formatRequests(stats.total),
+        }),
+        columns: comparison ? changeColumns : ['Requests', 'Share'],
+        cells: (stats, earlier) =>
+          earlier
+            ? changeCells(stats.total, earlier.total)
+            : [formatCount(stats.total), formatPercent(stats.total, total)],
+        isCompared: true,
+      };
+    }
+    case 'median':
+      return {
+        title: 'Median hours to close',
+        bar: ({ median_hours }) => ({
+          value: median_hours,
+          text: formatHours(median_hours),
+          detail: formatDuration(median_hours),
+        }),
+        columns: statsColumns(source),
+        cells: (stats) => statsCells(source, stats),
+        isCompared: false,
+      };
+    case 'week':
+      return {
+        title: 'Share closed within 7 days',
+        bar: (stats) => ({
+          value: weekShare(stats),
+          text: formatWeekShare(stats),
+          detail: stats.week_eligible
+            ? `${formatWeekShare(stats)} of ${formatRequests(stats.week_eligible)} at least 7 days old`
+            : noWeekShare(source),
+        }),
+        columns: comparison
+          ? ['Within 7 days', 'Earlier']
+          : ['At least 7 days old', 'Within 7 days'],
+        cells: (stats, earlier) =>
+          earlier
+            ? [formatWeekShare(stats), formatWeekShare(earlier)]
+            : [formatCount(stats.week_eligible ?? 0), formatWeekShare(stats)],
+        isCompared: true,
+      };
+  }
+}
+
+function createAreaRenderer(
+  onSelect: (bar: Bar) => void,
+): (view: DashboardView, measure: AreaMeasure) => void {
+  const draw = createBarChart(byId('areas-chart', HTMLCanvasElement), onSelect);
+
+  return (view, measure) => {
+    const { source, filters, stats, areas, withoutArea, start, end, comparison } = view;
+    const { title, bar, columns, cells, isCompared } = describeAreaChart(measure, view);
+    const period = formatDayRange(start, end);
+    const typeName = filters.type === ALL ? 'All complaint types' : filters.type;
+    const isSelected = ({ value }: AreaStats) => value === filters.area;
+
+    setText('areas-heading', `${title}, by ${city.areaLabel}`);
+    setText('areas-toggle', `: ${title.toLowerCase()} by ${city.areaLabel}`);
+    const notes = [
+      typeName,
+      ...(measure === 'week' && !stats.week_eligible ? [noWeekShare(source)] : []),
+      ...(withoutArea > 0
+        ? [`Leaves out ${formatRequests(withoutArea)} with no ${city.areaLabel} recorded`]
+        : []),
+    ];
+    setText('areas-summary', notes.map((note) => `${note}.`).join(' '));
+    draw(
+      areas.map((area) => ({
+        id: area.value,
+        label: area.label,
+        ...bar(area),
+        selected: isSelected(area),
+      })),
+      `Bar chart of ${title.toLowerCase()} by ${city.areaLabel}, ${typeName}, ${period}. ${seeTable}`,
+    );
+    renderTable(
+      byId('areas-table', HTMLTableElement),
+      `${typeName}, ${isCompared ? describePeriods(view) : period}`,
+      [capitalize(city.areaLabel), ...columns],
+      areas.map((area, index) => ({
+        cells: [area.label, ...cells(area, comparison && (comparison.areas[index] ?? noStats))],
+        selected: isSelected(area),
+      })),
+    );
+  };
+}
+
 function createMapRenderer(): (view: DashboardView) => void {
-  const drawMap = createMap(city, byId('map-canvas', HTMLElement), () =>
+  const { show, resize } = createMap(city, byId('map-canvas', HTMLElement), () =>
     setText(
       'map-note',
       'Some of the background map could not be loaded. The points are still shown.',
     ),
   );
 
+  const card = byId('map-card', HTMLElement);
+  byId('map-size', HTMLButtonElement).addEventListener('click', () => {
+    resize(() => {
+      const isExpanded = card.classList.toggle('expanded');
+      setText('map-size-label', isExpanded ? 'Make map smaller' : 'Expand map');
+      card.scrollIntoView({ block: 'nearest' });
+    });
+  });
+
   return (view) => {
     const { filters, stats, areas, withoutArea, points, comparison } = view;
-    drawMap(view);
     setText(
       'map-summary',
       points.length === 0
@@ -325,11 +403,14 @@ function createMapRenderer(): (view: DashboardView) => void {
           : []),
       ],
     );
+    // Last, because the map is as high as the table next to it.
+    show(view);
   };
 }
 
+/** Where the figures come from and what they cover. */
 function describe(
-  { source, filters, stats, start, end, comparison }: DashboardView,
+  { source, filters, start, end, comparison }: DashboardView,
   firstMonth: string,
 ): string {
   const area = city.areas.find(({ value }) => value === filters.area)?.label;
@@ -344,7 +425,38 @@ function describe(
     : filters.compare === 'none'
       ? ''
       : ` There is nothing to compare with, because the saved history starts in ${formatMonth(firstMonth)}.`;
-  return `Showing ${formatRequests(stats.total)} from the ${origin}: ${parts.join(', ')}.${compared}`;
+  return `Figures from the ${origin}: ${parts.join(', ')}.${compared}`;
+}
+
+/** Shows the active filters as buttons that remove them. */
+function renderTags(form: HTMLFormElement, onRemove: (choices: Partial<Choices>) => void): void {
+  const list = byId('active-filters', HTMLUListElement);
+  const focused = [...list.querySelectorAll('button')].findIndex(
+    (button) => button === document.activeElement,
+  );
+  list.replaceChildren(
+    ...activeFilters(form).map(({ name, label, text, initialValue }) => {
+      const before = document.createElement('span');
+      before.className = 'visually-hidden';
+      before.textContent = 'Remove ';
+      const cross = document.createElement('span');
+      cross.className = 'cross';
+      cross.ariaHidden = 'true';
+      cross.textContent = '×';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.append(before, `${label}: ${text} `, cross);
+      button.addEventListener('click', () => onRemove({ [name]: initialValue }));
+      const item = document.createElement('li');
+      item.append(button);
+      return item;
+    }),
+  );
+  list.hidden = list.childElementCount === 0;
+  // The button with the focus is gone. Go on with its neighbour, or with the new figures.
+  if (focused === -1) return;
+  const buttons = list.querySelectorAll('button');
+  (buttons[Math.min(focused, buttons.length - 1)] ?? byId('status', HTMLElement)).focus();
 }
 
 /** On phones the filters open and close. Everywhere, the page has to know how high their bar is. */
@@ -382,14 +494,43 @@ async function start(): Promise<void> {
   const index = await loadData<CityIndex>('index');
 
   setUpFilters(city, filterForm, index);
+  const initialChoices = readChoices(filterForm);
+  /** Takes over the choices in the address. Returns false when some of them do not exist. */
+  const readAddress = () => {
+    const query = new URLSearchParams(location.search);
+    const wanted = Object.keys(initialChoices).flatMap((name) => {
+      const value = query.get(name);
+      return value === null ? [] : [[name, value]];
+    });
+    setChoices(filterForm, initialChoices);
+    return setChoices(filterForm, Object.fromEntries(wanted) as Partial<Choices>);
+  };
+  /** The query that belongs to the figures on the page. */
+  let shownQuery = location.search;
+  const updateAddress = (filters: Filters) => {
+    const { measure } = readChoices(filterForm);
+    const query = toQuery({ ...filters, measure }, initialChoices);
+    // Replaces the entry instead of adding one, so that "back" still leaves the page.
+    if (query !== location.search) history.replaceState(null, '', location.pathname + query);
+    shownQuery = location.search;
+  };
+  const choose = (choices: Partial<Choices>) => {
+    setChoices(filterForm, choices);
+    render();
+  };
+  const toggle = (name: 'type' | 'area') => (bar: Bar) =>
+    choose({ [name]: bar.selected ? ALL : bar.id });
+
   const asOf = byId('data-as-of', HTMLTimeElement);
   const ageNotice = dataAgeNotice(index, new Date().toISOString().slice(0, 10)) ?? '';
-  const renderCharts = createChartRenderer();
+  setUpCharts();
+  const renderCharts = createChartRenderer(toggle('type'));
+  const renderAreas = createAreaRenderer(toggle('area'));
   const renderMap = createMapRenderer();
   /** Null until the first figures are on the page. Their files are loaded, so showing them again works. */
-  let shownFilters: Filters | null = null;
+  let shownView: DashboardView | null = null;
   const show = (view: DashboardView) => {
-    shownFilters = view.filters;
+    shownView = view;
     const isLive = view.source === 'live';
     asOf.dateTime = isLive ? view.end : index.data_end;
     asOf.textContent = formatDay(asOf.dateTime);
@@ -399,8 +540,12 @@ async function start(): Promise<void> {
     setText('filter-summary', `: ${summarizeFilters(filterForm)}`);
     renderOverview(view);
     renderCharts(view);
+    renderAreas(view, readChoices(filterForm).measure);
     renderMap(view);
-    setText('status', describe(view, index.months[0] ?? ''));
+    setText('summary', summarizeView(city, view));
+    setText('origin', describe(view, index.months[0] ?? ''));
+    renderTags(filterForm, choose);
+    updateAddress(view.filters);
   };
 
   const periods = new Map<string, Period>();
@@ -416,7 +561,7 @@ async function start(): Promise<void> {
     if (!view) {
       progress.hidden = false;
       setText(
-        'status',
+        'origin',
         'Loading live data. This can take up to a minute. Until then, the figures below stay as they were.',
       );
       view = await loadLiveView(liveCity, filters, {
@@ -475,12 +620,24 @@ async function start(): Promise<void> {
     const renderSaved = () => {
       const [period, earlier = null] = names.map((name) => periods.get(name));
       if (!period || (earlierRange && !earlier)) return false;
+      // Only a link can ask for a type that no file has. Never repeat such a text on the page.
+      const isKnown =
+        filters.type === ALL ||
+        index.types.includes(filters.type) ||
+        [...periods.values()].some(({ types }) => types.includes(filters.type)) ||
+        shownView?.types.some(({ complaint_type }) => complaint_type === filters.type);
+      if (!isKnown) {
+        filterForm.querySelector(`#filter-type option:checked`)?.remove();
+        choose({ type: ALL });
+        setText('error', brokenLink);
+        return true;
+      }
       renderPeriod(period, earlier, filters);
       return true;
     };
     if (renderSaved()) return;
 
-    setText('status', 'Loading the figures for this date range…');
+    setText('origin', 'Loading the figures for this date range…');
     const load = async (name: string) => {
       if (!periods.has(name)) periods.set(name, await loadData<Period>(name, signal));
     };
@@ -492,15 +649,12 @@ async function start(): Promise<void> {
         if (signal.aborted) return;
         console.error(error);
         // Keep the form in step with the figures that are still on the page.
-        const isFirst = !shownFilters;
-        if (shownFilters) {
-          for (const [name, value] of Object.entries(shownFilters)) {
-            (filterForm.elements.namedItem(name) as HTMLSelectElement).value = value as string;
-          }
-          render();
+        const isFirst = !shownView;
+        if (shownView) {
+          choose(shownView.filters);
         } else {
           delete main.dataset.loading;
-          setText('status', '');
+          setText('origin', '');
         }
         setText(
           'error',
@@ -512,6 +666,20 @@ async function start(): Promise<void> {
   };
 
   filterForm.addEventListener('change', render);
+  byId('measure', HTMLElement).addEventListener('change', () => {
+    if (!shownView) return;
+    renderAreas(shownView, readChoices(filterForm).measure);
+    updateAddress(shownView.filters);
+  });
+  const openAddress = () => {
+    const isComplete = readAddress();
+    render();
+    if (!isComplete) setText('error', brokenLink);
+  };
+  // Links within the page add entries to the history, each with the choices of its time.
+  addEventListener('popstate', () => {
+    if (location.search !== shownQuery) openAddress();
+  });
   // The event fires before the fields return to their defaults, so wait for that to happen.
   filterForm.addEventListener('reset', () => setTimeout(render));
   filterForm.addEventListener('submit', (event) => event.preventDefault());
@@ -519,12 +687,12 @@ async function start(): Promise<void> {
     liveViews.clear();
     render();
   });
-  render();
+  openAddress();
 }
 
 start().catch((error: unknown) => {
   console.error(error);
   delete byId('main', HTMLElement).dataset.loading;
-  setText('status', '');
+  setText('origin', '');
   setText('error', 'The data could not be loaded. Reload the page to try again.');
 });

@@ -10,11 +10,15 @@ It is a static site. It has no server, no database, no accounts and no API keys,
 
 ## What it shows
 
+- The main figures in a plain sentence or two
 - Total requests, the share that is closed, the share closed within 7 days, and the median time to close
 - A comparison with the previous period or the same period last year, in words, in the tables and as a second line in the chart
-- The most common complaint types, the median hours to close by area (such as boroughs or council districts), and requests per day or month
-- A clustered map of sampled requests, next to a table that counts all of them
+- The ten most common complaint types, and requests per day or month
+- A chart by area (such as boroughs or council districts) that switches between the number of requests, the median time to close and the share closed within 7 days
+- A clustered map of sampled requests, next to a table that counts all of them. A button expands the map to the width of the page and most of the screen's height.
 - Filters for date range, area and complaint type, which update everything on the page. The date ranges are the latest 7 or 30 days, the latest 12 full months, and each of the last 24 months.
+- Filtering by clicking a bar in a chart, and a tag for every active filter that removes it
+- An address that holds the filters, so a link or a bookmark opens the same view
 - The filters stay on screen while you scroll. On phones they fold behind a button that says what is chosen.
 - Short explanations of how each figure is measured, behind a question mark
 - A switch between the saved snapshot and live data, for New York and Austin, for the latest 7 or 30 days without a comparison
@@ -92,6 +96,8 @@ The target is WCAG 2.1 level AA.
 - Everything works with a keyboard, with a visible focus. The map can be skipped, and does not trap the focus.
 - A table of requests by area as the text alternative to the map
 - A status line that announces new results, loading and errors
+- Clicking a bar is a shortcut only. The menus do the same with a keyboard or a screen reader.
+- Removing a filter tag moves the focus to the next one, so it never gets lost
 - Selected items are marked with bold text and a symbol, not only with colour
 - The filter bar never hides the control that has the focus, and it does not stick on low or zoomed-in screens
 - Explanations open with a click, a tap or the keyboard, never only by pointing at something
@@ -125,6 +131,10 @@ Axe skips a rule when the rule itself crashes, and then still reports no violati
 **Sampling for the map.** Hundreds of thousands of points would be slow and unreadable. With narrow filters the snapshot's sample can be small. Live mode samples again for each choice of filters, so it shows more points.
 
 **One page per city.** The build makes a separate page for each city out of `index.html`. Every page has its own title and address, can be shared, and the links between them work like any other link. The first city is the home page.
+
+**Links are checked.** The page only accepts values from a link that exist in its data, and says so when one does not, for example because a month is older than the history. It never repeats unknown text from a link. Choosing a filter replaces the address instead of adding to the history, so the back button leaves the page. Live data is not part of a link, because it is slow.
+
+**One colour family.** All colours are shades of one brown, set at the top of `src/styles.css`. Text has a contrast of at least 4.5 to 1, and lines and bars at least 3 to 1. In charts, the earlier period is also dashed and the selected bar also has a bold name.
 
 **Explanations use the browser's own popovers.** They open, close with Escape and return the focus without any code here. Browsers that cannot place them next to their button show them in the middle of the screen.
 

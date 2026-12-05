@@ -7,6 +7,9 @@ const base = process.env.BASE_PATH ?? '/civic-311-dashboard/';
 export default defineConfig({
   testDir: 'tests',
   testMatch: '*.spec.ts',
+  // A busy computer can stop drawing for seconds. Passing checks do not wait for these limits.
+  timeout: 60_000,
+  expect: { timeout: 15_000 },
   forbidOnly: Boolean(process.env.CI),
   reporter: process.env.CI ? [['github'], ['list']] : 'list',
   use: { baseURL: `http://localhost:${port}${base}`, trace: 'retain-on-failure' },

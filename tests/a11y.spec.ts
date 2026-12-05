@@ -24,6 +24,15 @@ async function expectNoViolations(page: Page): Promise<void> {
   // Leaflet blends its tiles in a mode that crashes axe's contrast rule. Opaque tiles look the same without it.
   await page.addStyleTag({ content: '.leaflet-tile { mix-blend-mode: normal !important; }' });
 
+  // Markers fade in for a moment after the map zooms. Half transparent text has no contrast yet.
+  await expect
+    .poll(() =>
+      page
+        .locator('.leaflet-marker-icon')
+        .evaluateAll((markers) => markers.every((icon) => getComputedStyle(icon).opacity === '1')),
+    )
+    .toBe(true);
+
   const { violations, incomplete, passes } = await new AxeBuilder({ page }).analyze();
   const summarize = (results: typeof violations) =>
     results.map(({ id, impact, help, nodes }) => ({
@@ -70,6 +79,13 @@ async function openWithOnePoint(page: Page, city: CityConfig) {
   await expect(point).toHaveCount(1);
   return point;
 }
+
+/** The zoom level of the map's background. */
+const mapZoom = (page: Page) =>
+  page.locator('#map-canvas').evaluate((element) => {
+    const tiles = [...element.querySelectorAll<HTMLImageElement>('img.leaflet-tile')];
+    return Math.max(...tiles.map(({ src }) => Number(new URL(src).pathname.split('/')[1])));
+  });
 
 /** On phones, the filters are behind a button. */
 async function openFilters(page: Page) {
@@ -123,6 +139,19 @@ for (const city of cities) {
         await choose(page, 'type', { index: 2 });
         for (const toggle of await page.locator('summary').all()) await toggle.click();
         await expect(page.locator('#timeline-table')).toBeVisible();
+        await expectNoViolations(page);
+      });
+
+      test('with filter tags and another area chart', async ({ page }) => {
+        await choose(page, 'area', { index: 1 });
+        await choose(page, 'compare', 'last-year');
+        await page.getByRole('radio', { name: 'Within 7 days' }).check();
+        await expect(page.locator('#active-filters button')).toHaveCount(2);
+        await expectNoViolations(page);
+      });
+
+      test('with the map expanded', async ({ page }) => {
+        await page.getByRole('button', { name: 'Expand map' }).click();
         await expectNoViolations(page);
       });
 
@@ -202,24 +231,28 @@ for (const city of cities) {
         const reached = new Set<string>();
         for (let presses = 0; presses < 200; presses += 1) {
           await page.keyboard.press('Tab');
-          const focused = await page.evaluate(() => {
-            const element = document.activeElement;
-            if (!element || element === document.body) return null;
-            const { outlineStyle } = getComputedStyle(element);
-            const { left, top, width, height } = element.getBoundingClientRect();
-            return {
-              name: element.id || element.textContent.trim().replace(/\s+/g, ' '),
-              hasOutline: outlineStyle !== 'none',
-              // Something else is on top when the filter bar covers the control.
-              isCovered: !document
-                .elementsFromPoint(
-                  left + Math.min(width, innerWidth) / 2,
-                  top + Math.min(height, 20) / 2,
-                )
-                .slice(0, 1)
-                .some((topmost) => element.contains(topmost) || topmost.contains(element)),
-            };
-          });
+          const readFocus = () =>
+            page.evaluate(() => {
+              const element = document.activeElement;
+              if (!element || element === document.body) return null;
+              const { outlineStyle } = getComputedStyle(element);
+              const { left, top, width, height } = element.getBoundingClientRect();
+              return {
+                name: element.id || element.textContent.trim().replace(/\s+/g, ' '),
+                hasOutline: outlineStyle !== 'none',
+                // Something else is on top when the filter bar covers the control.
+                isCovered: !document
+                  .elementsFromPoint(left + Math.min(width, innerWidth) / 2, top + height / 2)
+                  .slice(0, 1)
+                  .some((topmost) => element.contains(topmost) || topmost.contains(element)),
+              };
+            });
+          let focused = await readFocus();
+          // The map glides until the marker with the focus is clear of its edges.
+          for (let checks = 0; focused?.isCovered && checks < 10; checks += 1) {
+            await page.waitForTimeout(100);
+            focused = await readFocus();
+          }
           if (!focused) break; // Past the last control, so nothing trapped the focus.
           expect(focused.hasOutline, `"${focused.name}" shows its focus`).toBe(true);
           expect(focused.isCovered, `"${focused.name}" is covered`).toBe(false);
@@ -234,6 +267,7 @@ for (const city of cities) {
           'Reset filters',
           'View as table: top complaint types',
           'Skip the map',
+          'map-size',
           'map-canvas',
         ]) {
           expect([...reached]).toContain(name);
@@ -338,6 +372,46 @@ for (const city of cities) {
       expect(await barTop()).toBeLessThan(-100);
     });
 
+    test('cards next to each other have the same height, and the page is centred', async ({
+      page,
+    }) => {
+      for (const compare of ['none', 'previous']) {
+        await choose(page, 'compare', compare);
+        await expect(status(page)).toContainText(
+          compare === 'none' ? 'saved snapshot' : 'Compared',
+        );
+        const uneven = await page.evaluate(() => {
+          const problems: string[] = [];
+          const cards = [...document.querySelectorAll<HTMLElement>('main .card')];
+          const boxes = cards.map((card) => ({ card, box: card.getBoundingClientRect() }));
+          const first = boxes[0]?.box.left ?? 0;
+          for (const { card, box } of boxes) {
+            const name = card.querySelector('dt, h2, h3')?.textContent.trim() ?? '';
+            const row = boxes.filter((other) => Math.abs(other.box.top - box.top) < 2);
+            if (row.some((other) => Math.abs(other.box.height - box.height) > 1)) {
+              problems.push(`${name}: height`);
+            }
+            const left = Math.min(...row.map((other) => other.box.left));
+            const right = Math.max(...row.map((other) => other.box.right));
+            const width = document.documentElement.clientWidth;
+            if (left !== first || Math.abs(left - (width - right)) > 1) {
+              problems.push(`${name}: margins`);
+            }
+            // The padding above the first and below the last line.
+            const lines = [...card.querySelectorAll(':scope > :not(.skip-link)')]
+              .map((child) => child.getBoundingClientRect())
+              .filter(({ height }) => height > 0);
+            const above = Math.min(...lines.map(({ top }) => top)) - box.top;
+            const below = box.bottom - Math.max(...lines.map(({ bottom }) => bottom));
+            if (Math.abs(above - below) > 10)
+              problems.push(`${name}: ${above} above, ${below} below`);
+          }
+          return problems;
+        });
+        expect(uneven, `compared with ${compare}`).toEqual([]);
+      }
+    });
+
     test('the page hardly moves while it loads', async ({ page }) => {
       await page.addInitScript(() => {
         const shifts = { total: 0 };
@@ -365,6 +439,194 @@ for (const city of cities) {
       await openFilters(page);
       await page.getByRole('button', { name: 'Reset filters' }).click();
       await expect(status(page)).toHaveText(initial);
+    });
+
+    test('the address holds the choices, so a link or a reload shows the same', async ({
+      page,
+    }) => {
+      expect(new URL(page.url()).search).toBe('');
+      await choose(page, 'area', { index: 1 });
+      await choose(page, 'type', { index: 2 });
+      await choose(page, 'compare', 'last-year');
+      await chooseRange(page, yearRange);
+      await page.getByRole('radio', { name: 'Requests', exact: true }).check();
+      const { searchParams } = new URL(page.url());
+      expect([...searchParams.keys()].sort()).toEqual([
+        'area',
+        'compare',
+        'measure',
+        'range',
+        'type',
+      ]);
+      const shown = (await status(page).textContent()) ?? '';
+
+      await page.reload();
+      await expect(status(page)).toHaveText(shown);
+      await expect(filter(page, 'range')).toHaveValue(yearRange);
+      await expect(filter(page, 'area')).toHaveValue(city.areas[0]?.value ?? '');
+      await expect(page.getByRole('radio', { name: 'Requests', exact: true })).toBeChecked();
+      await expect(page.locator('#areas-heading')).toContainText('Number of requests');
+
+      await openFilters(page);
+      await page.getByRole('button', { name: 'Reset filters' }).click();
+      await expect(filter(page, 'range')).toHaveValue(initialRange);
+      await expect(page).toHaveURL((url) => url.search === '');
+    });
+
+    test('going back keeps the filters and the address in step', async ({ page }) => {
+      await choose(page, 'area', { index: 1 });
+      await page.getByRole('link', { name: 'About this data' }).click();
+      await choose(page, 'area', { index: 2 });
+      await expect(status(page)).toContainText(city.areas[1]?.label ?? '');
+      await page.goBack();
+      await expect(filter(page, 'area')).toHaveValue(city.areas[0]?.value ?? '');
+      await expect(status(page)).toContainText(city.areas[0]?.label ?? '');
+    });
+
+    test('a link works for types outside the menu, and not for made-up values', async ({
+      page,
+    }) => {
+      const read = async <Content>(name: string) =>
+        (await (await page.request.get(`./${dataPath(city, name)}`)).json()) as Content;
+      const { types: offered } = await read<CityIndex>('index');
+      const { types } = await read<Period>(initialRange);
+      const rare = types.find((type) => !offered.includes(type)) ?? '';
+      expect(rare).not.toBe('');
+      await page.goto(`./${pagePath(city)}?${new URLSearchParams({ type: rare }).toString()}`);
+      await expect(filter(page, 'type')).toHaveValue(rare);
+      await expect(status(page)).toContainText(rare);
+      await expect(page.getByRole('alert')).toBeEmpty();
+
+      for (const query of ['type=Made+up', 'area=made-up', 'range=1999-01', 'measure=made-up']) {
+        await page.goto(`./${pagePath(city)}?compare=previous&${query}`);
+        await expect(page.getByRole('alert')).toContainText('Part of this link');
+        await expect(status(page)).toContainText(`all complaint types, ${city.name}`);
+        await expect(status(page)).toContainText('Compared with');
+        await expect(page).toHaveURL((url) => url.search === '?compare=previous');
+        await expect(page.getByText('Made up')).toHaveCount(0);
+      }
+    });
+
+    test('clicking a bar or its name filters by it, and clicking it again shows all', async ({
+      page,
+    }) => {
+      for (const [name, chart] of [
+        ['type', 'types'],
+        ['area', 'areas'],
+      ] as const) {
+        const canvas = page.locator(`#${chart}-chart`);
+        const rows = page.locator(`#${chart}-table tbody tr`);
+        const second = (await rows.nth(1).locator('th').textContent()) ?? '';
+        const clickSecond = async (x: number) => {
+          const { height } = (await canvas.boundingBox()) ?? { height: 0 };
+          await canvas.click({ position: { x, y: (height / (await rows.count())) * 1.5 } });
+        };
+        await clickSecond(20); // The name.
+        await expect(filter(page, name).locator('option:checked')).toHaveText(second);
+        await expect(status(page)).toContainText(second);
+        await clickSecond(150); // The bar's row.
+        await expect(filter(page, name)).toHaveValue('all');
+      }
+    });
+
+    test('every choice gets a tag that removes it, without losing the focus', async ({ page }) => {
+      const tags = page.locator('#active-filters button');
+      await expect(page.locator('#active-filters')).toBeHidden();
+      await choose(page, 'area', { index: 1 });
+      await choose(page, 'compare', 'previous');
+      await chooseRange(page, yearRange);
+      await expect(tags).toHaveCount(3);
+      await expect(tags.nth(0)).toHaveAccessibleName(/^Remove Date range: Latest 12 full months/);
+      await expect(tags.nth(1)).toContainText(city.areas[0]?.label ?? '');
+
+      await tags.nth(0).press('Enter');
+      await expect(filter(page, 'range')).toHaveValue(initialRange);
+      await expect(tags).toHaveCount(2);
+      await expect(tags.nth(0)).toBeFocused();
+      await tags.nth(1).press('Enter');
+      await expect(tags).toHaveCount(1);
+      await expect(tags.nth(0)).toBeFocused();
+      await tags.nth(0).press('Enter');
+      await expect(page.locator('#active-filters')).toBeHidden();
+      await expect(status(page)).toBeFocused();
+    });
+
+    test('the area chart switches between three figures, and so does its table', async ({
+      page,
+    }) => {
+      const heading = page.locator('#areas-heading');
+      const chart = page.locator('#areas-chart');
+      const columns = page.locator('#areas-table thead');
+      await expect(heading).toContainText('Median hours to close');
+      for (const [choice, title, column] of [
+        ['Requests', 'Number of requests', 'Share'],
+        ['Within 7 days', 'Share closed within 7 days', 'Within 7 days'],
+        ['Median time', 'Median hours to close', 'Median hours'],
+      ] as const) {
+        await page.getByRole('radio', { name: choice, exact: true }).check();
+        await expect(heading).toContainText(title);
+        await expect(chart).toHaveAccessibleName(new RegExp(title, 'i'));
+        await expect(columns).toContainText(column);
+      }
+      // None of the latest 7 days is 7 days old, so nothing can be said yet.
+      await page.getByRole('radio', { name: 'Within 7 days' }).check();
+      await chooseRange(page, shortRange);
+      await expect(page.locator('#areas-summary')).toContainText('at least 7 days old');
+    });
+
+    // Leaflet starts a zoom on the next frame: 0 changes the area before that, 60 while it runs.
+    for (const delay of [0, 60]) {
+      test(`the map follows a change of the area ${delay} ms after a zoom`, async ({ page }) => {
+        const map = page.locator('#map-canvas');
+        await map.scrollIntoViewIfNeeded();
+        await expect(map.locator('.leaflet-tile-loaded').first()).toBeAttached();
+        const before = await mapZoom(page);
+        await choose(page, 'area', { index: 1 });
+        await page.waitForTimeout(400);
+        await page.evaluate(async (time) => {
+          document.querySelector<HTMLElement>('.leaflet-control-zoom-in')?.click();
+          if (time > 0) await new Promise((resolve) => setTimeout(resolve, time));
+          const select = document.querySelector<HTMLSelectElement>('#filter-area');
+          if (select) select.selectedIndex = 0;
+          select?.dispatchEvent(new Event('change', { bubbles: true }));
+        }, delay);
+        await page.waitForTimeout(600); // A zoom takes 250 ms, and must not come back after it.
+        await expect.poll(() => mapZoom(page)).toBe(before);
+      });
+    }
+
+    test('the map expands with its content, and goes back to how it was', async ({ page }) => {
+      const map = page.locator('#map-canvas');
+      const size = async () => (await map.boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+      const zoomOf = () => mapZoom(page);
+      await map.scrollIntoViewIfNeeded();
+      await expect(map.locator('.leaflet-tile-loaded').first()).toBeAttached();
+      const before = { ...(await size()), zoom: await zoomOf() };
+
+      await page.getByRole('button', { name: 'Expand map' }).press('Enter');
+      const smaller = page.getByRole('button', { name: 'Make map smaller' });
+      await expect(smaller).toBeFocused();
+      await expect(smaller).toBeInViewport({ ratio: 1 });
+      await expect(map).toBeInViewport({ ratio: 0.95 });
+      const after = await size();
+      const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+      expect(after.height).toBeGreaterThan(height * 0.6);
+      expect(after.width).toBeGreaterThan(width * 0.8);
+      expect(after.width * after.height).toBeGreaterThan(before.width * before.height * 1.2);
+      await expect.poll(zoomOf).toBeGreaterThanOrEqual(before.zoom);
+      // The other filters still work, and the page still fits.
+      await choose(page, 'area', { index: 1 });
+      await expect(status(page)).toContainText(city.areas[0]?.label ?? '');
+      await choose(page, 'area', { index: 0 });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      ).toBeLessThanOrEqual(0);
+
+      await smaller.press('Enter');
+      await expect(page.getByRole('button', { name: 'Expand map' })).toBeFocused();
+      const restored = await size();
+      expect([restored.width, restored.height]).toEqual([before.width, before.height]);
+      await expect.poll(zoomOf).toBe(before.zoom);
     });
 
     test('months and the year are shown, named and described as such', async ({ page }) => {
@@ -489,6 +751,11 @@ for (const city of cities) {
                 if (scrollWidth > clientWidth) wide.push(`${name} ${value}`);
               }
             }
+            for (const measure of document.querySelectorAll<HTMLElement>('[name=measure]')) {
+              measure.click();
+              const { scrollWidth, clientWidth } = document.documentElement;
+              if (scrollWidth > clientWidth) wide.push(`measure ${measure.id}`);
+            }
             return wide;
           });
           tooWide.push(...found.map((filters) => `${range}, ${compare}: ${filters}`));
@@ -552,7 +819,7 @@ for (const city of cities) {
 
     test('live data is offered only where the city has it', async ({ page }) => {
       await openFilters(page);
-      await expect(page.getByRole('radio')).toHaveCount(city.live ? 2 : 0);
+      await expect(page.locator('#source-form').getByRole('radio')).toHaveCount(city.live ? 2 : 0);
     });
 
     test('the page names its city and links to the others', async ({ page }) => {

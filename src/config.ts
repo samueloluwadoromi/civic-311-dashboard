@@ -312,7 +312,7 @@ export const settings = {
   /** Complete months to keep. Two years, so that a year can be compared with the one before. */
   historyMonths: 24,
   /** How many complaint types the chart shows. */
-  topTypeCount: 15,
+  topTypeCount: 10,
   /** How many complaint types the filter offers: the most common ones of the last 12 months. */
   typeOptionCount: 20,
   /** How often refresh-snapshot.yml runs, and how far a city's data may lag before the page says so. */

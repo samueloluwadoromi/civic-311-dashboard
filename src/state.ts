@@ -1,6 +1,13 @@
 import { ALL, type MapPoint, type RankedType, type Stats } from './aggregate.ts';
 import { settings, type CityConfig } from './config.ts';
-import { formatDay, formatMonth } from './format.ts';
+import {
+  capitalize,
+  formatComparison,
+  formatDay,
+  formatDuration,
+  formatMonth,
+  formatRequests,
+} from './format.ts';
 import {
   daysRange,
   listUnits,
@@ -21,6 +28,14 @@ export interface Filters {
   /** A complaint type, or ALL. */
   type: string;
   compare: Comparison | 'none';
+}
+
+/** What the area chart shows. The values of the radio buttons in index.html. */
+export type AreaMeasure = 'requests' | 'median' | 'week';
+
+/** Everything the reader can choose and share, by the name of its form field. */
+export interface Choices extends Filters {
+  measure: AreaMeasure;
 }
 
 export interface AreaStats extends Stats {
@@ -119,6 +134,42 @@ export function viewFromPeriod(
   };
 }
 
+const earlierPeriods = {
+  previous: 'the previous period',
+  'last-year': 'the same period last year',
+};
+
+/** The main figures in plain words. */
+export function summarizeView(
+  city: CityConfig,
+  { filters, stats, types, unit, comparison }: DashboardView,
+): string {
+  const place = city.areas.find(({ value }) => value === filters.area)?.label ?? city.name;
+  const ofType = filters.type === ALL ? '' : ` of the type ${filters.type}`;
+  const count = stats.total === 0 ? 'no requests' : formatRequests(stats.total);
+  const compared =
+    comparison && filters.compare !== 'none'
+      ? `, ${formatComparison(stats.total, comparison.stats.total)} ${earlierPeriods[filters.compare]}`
+      : '';
+
+  const details: string[] = [];
+  const [topType] = types;
+  if (filters.type === ALL && stats.total > 0 && topType) {
+    details.push(`${topType.complaint_type} was the most common type`);
+  }
+  if (stats.median_hours !== null) {
+    const isInstant = Math.round(stats.median_hours * 60) === 0;
+    const about = unit === 'month' ? 'about ' : '';
+    const time = isInstant
+      ? 'less than a minute'
+      : `${about}${formatDuration(stats.median_hours)} or less`;
+    details.push(`half of the closed requests took ${time}`);
+  }
+  const sentences = [`${place} had ${count}${ofType}${compared}`];
+  if (details.length > 0) sentences.push(capitalize(details.join(', and ')));
+  return sentences.map((sentence) => `${sentence}.`).join(' ');
+}
+
 const daysBetween = (start: string, end: string) =>
   (Date.parse(end) - Date.parse(start)) / 86_400_000;
 
@@ -181,12 +232,59 @@ export function summarizeFilters(form: HTMLFormElement): string {
     .join(', ');
 }
 
+/** The filters that are not on their first choice, with their names and values in words. */
+export const activeFilters = (form: HTMLFormElement) =>
+  [...form.querySelectorAll('select')].flatMap((select) => {
+    const chosen = select.selectedOptions[0];
+    const initial =
+      [...select.options].find(({ defaultSelected }) => defaultSelected) ?? select.options[0];
+    return !chosen || !initial || chosen === initial
+      ? []
+      : [
+          {
+            name: select.name,
+            label: capitalize(select.labels[0]?.textContent.trim() ?? ''),
+            text: chosen.text,
+            initialValue: initial.value,
+          },
+        ];
+  });
+
+export function readChoices(form: HTMLFormElement): Choices {
+  return Object.fromEntries(new FormData(form)) as unknown as Choices;
+}
+
 export function readFilters(form: HTMLFormElement): Filters {
-  const read = (name: string) => new FormData(form).get(name) as string;
-  return {
-    range: read('range'),
-    area: read('area'),
-    type: read('type'),
-    compare: read('compare') as Filters['compare'],
-  };
+  const { range, area, type, compare } = readChoices(form);
+  return { range, area, type, compare };
+}
+
+/**
+ * Puts choices in the form. Returns false when the form does not offer one of them, and leaves
+ * that field alone. Types are always accepted, because the menu has only the most common ones.
+ */
+export function setChoices(form: HTMLFormElement, choices: Partial<Choices>): boolean {
+  return Object.entries(choices)
+    .map(([name, value]: [string, string]) => {
+      const field = form.elements.namedItem(name);
+      if (field instanceof HTMLSelectElement) {
+        const isOffered = [...field.options].some((option) => option.value === value);
+        if (!isOffered && name !== 'type') return false;
+        if (!isOffered) field.add(new Option(value, value));
+        field.value = value;
+      } else if (field instanceof RadioNodeList) {
+        field.value = value;
+        return field.value === value;
+      }
+      return true;
+    })
+    .every(Boolean);
+}
+
+/** The choices that differ from the initial ones, for the address of the page. */
+export function toQuery<Values extends object>(choices: Values, initial: Values): string {
+  const query = new URLSearchParams(
+    Object.entries(choices).filter(([name, value]) => value !== initial[name as keyof Values]),
+  ).toString();
+  return query && `?${query}`;
 }

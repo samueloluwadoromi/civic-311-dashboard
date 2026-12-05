@@ -12,7 +12,14 @@ import {
   wrapText,
 } from '../src/format.ts';
 import { buildPeriod, mergeMonths } from '../src/period.ts';
-import { dataAgeNotice, viewFromPeriod, type Filters } from '../src/state.ts';
+import {
+  dataAgeNotice,
+  summarizeView,
+  toQuery,
+  viewFromPeriod,
+  type DashboardView,
+  type Filters,
+} from '../src/state.ts';
 
 const request = (day: string, area: string, type: string, closed = true) =>
   parseRequest(newYork, {
@@ -195,6 +202,77 @@ describe('changes', () => {
     expect(formatPointChange(0.79, 0.79)).toBe('No change from 79.0%');
     expect(formatPointChange(null, 0.79)).toBe('');
     expect(formatPointChange(0.79, null)).toBe('');
+  });
+});
+
+describe('summarizeView', () => {
+  const summary = (filters: Partial<Filters>, changes: Partial<DashboardView> = {}) =>
+    summarizeView(newYork, { ...view(filters), ...changes });
+  const earlier = (total: number) => {
+    const current = view({});
+    return { comparison: { ...current, stats: { ...current.stats, total } } };
+  };
+
+  it('names the place, the number, the most common type and the usual time', () => {
+    expect(summary({ area: 'BROOKLYN' })).toBe(
+      'Brooklyn had 3 requests. Noise was the most common type, and half of the closed requests took 2 hours or less.',
+    );
+  });
+
+  it('names the chosen type instead of the most common one', () => {
+    expect(summary({ area: 'BROOKLYN', type: 'Noise' })).toBe(
+      'Brooklyn had 3 requests of the type Noise. Half of the closed requests took 2 hours or less.',
+    );
+  });
+
+  it('puts an earlier period in words', () => {
+    const { total } = view({}).stats;
+    expect(summary({ compare: 'previous' }, earlier(total * 2))).toContain(
+      `New York City had ${total} requests, 50.0% fewer than in the previous period.`,
+    );
+    expect(summary({ compare: 'last-year' }, earlier(total / 2))).toContain(
+      '100.0% more than in the same period last year.',
+    );
+    expect(summary({ compare: 'previous' }, earlier(total))).toContain(
+      'as many as in the previous period.',
+    );
+    expect(summary({ compare: 'previous' }, earlier(0))).toContain(
+      'compared with none in the previous period.',
+    );
+  });
+
+  it('says when a time is an estimate, or next to nothing', () => {
+    const { stats } = view({});
+    expect(summary({}, { unit: 'month' })).toContain('took about 2 hours or less.');
+    expect(summary({}, { stats: { ...stats, median_hours: 0 } })).toContain(
+      'took less than a minute.',
+    );
+  });
+
+  it('leaves out what is not known', () => {
+    expect(summary({ area: 'BRONX' })).toBe('Bronx had no requests.');
+    expect(summary({ area: 'BRONX', type: 'Noise' })).toBe(
+      'Bronx had no requests of the type Noise.',
+    );
+    const { stats } = view({});
+    expect(summary({ type: 'Noise' }, { stats: { ...stats, total: 1, median_hours: null } })).toBe(
+      'New York City had 1 request of the type Noise.',
+    );
+  });
+});
+
+describe('toQuery', () => {
+  const initial = { range: '30-days', area: 'all', type: 'all' };
+
+  it('holds only what differs from the start', () => {
+    expect(toQuery(initial, initial)).toBe('');
+    expect(toQuery({ ...initial, area: 'BROOKLYN' }, initial)).toBe('?area=BROOKLYN');
+  });
+
+  it('survives any character in a name', () => {
+    const type = 'Food & Drink = 100% "fresh"? #1 + more';
+    const query = toQuery({ ...initial, type }, initial);
+    expect(new URLSearchParams(query).get('type')).toBe(type);
   });
 });
 

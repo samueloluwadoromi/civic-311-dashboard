@@ -10,7 +10,7 @@
     />
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23123047'/%3E%3Cpath d='M4 12V8M8 12V4M12 12V6' stroke='%23fff' stroke-width='2'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%233a2a1b'/%3E%3Cpath d='M4 12V8M8 12V4M12 12V6' stroke='%23c4a484' stroke-width='2'/%3E%3C/svg%3E"
     />
     <script type="module" src="/src/main.ts"></script>
   </head>
@@ -67,7 +67,7 @@
             <button type="reset">Reset filters</button>
           </form>
           <form id="source-form" autocomplete="off" {{{sourceHidden}}}>
-            <fieldset class="source">
+            <fieldset class="choices">
               <legend>Data source</legend>
               <label><input type="radio" name="source" value="snapshot" checked /> Snapshot</label>
               <label
@@ -105,14 +105,15 @@
 
       <section id="overview" aria-labelledby="overview-heading">
         <h2 id="overview-heading" class="visually-hidden">Overview</h2>
-        <p id="status" class="status" role="status">Loading data…</p>
+        <div id="status" class="status" role="status" aria-atomic="false" tabindex="-1">
+          <p id="summary" class="summary">&nbsp;</p>
+          <p id="origin" class="note">Loading data…</p>
+        </div>
+        <ul id="active-filters" class="tags" aria-label="Active filters" hidden></ul>
         <dl class="kpis">
           <div class="card">
-            <dt>Total requests</dt>
-            <dd id="kpi-total" class="kpi-value">–</dd>
-            <dd id="kpi-total-note" class="note">&nbsp;</dd>
-            <dd id="kpi-total-change" class="change"></dd>
-            <dd class="kpi-help">
+            <dt>
+              Total requests
               <button
                 type="button"
                 class="help"
@@ -125,15 +126,14 @@
                 <p>All requests opened in the date range, whether they are closed or not.</p>
                 <p>{{scopeNote}}</p>
               </div>
-            </dd>
+            </dt>
+            <dd id="kpi-total" class="kpi-value">–</dd>
+            <dd id="kpi-total-note" class="note">&nbsp;</dd>
+            <dd id="kpi-total-change" class="note change"></dd>
           </div>
           <div class="card">
-            <dt>Closed</dt>
-            <dd id="kpi-closed" class="kpi-value">–</dd>
-            <dd class="meter" aria-hidden="true"><span id="kpi-closed-meter"></span></dd>
-            <dd id="kpi-closed-note" class="note">&nbsp;</dd>
-            <dd id="kpi-closed-change" class="note"></dd>
-            <dd class="kpi-help">
+            <dt>
+              Closed
               <button
                 type="button"
                 class="help"
@@ -152,15 +152,14 @@
                   better. That is why this figure is not compared.
                 </p>
               </div>
-            </dd>
+            </dt>
+            <dd id="kpi-closed" class="kpi-value">–</dd>
+            <dd id="kpi-closed-note" class="note">&nbsp;</dd>
+            <dd id="kpi-closed-change" class="note"></dd>
           </div>
           <div class="card">
-            <dt>Closed within 7 days</dt>
-            <dd id="kpi-week" class="kpi-value">–</dd>
-            <dd class="meter" aria-hidden="true"><span id="kpi-week-meter"></span></dd>
-            <dd id="kpi-week-note" class="note">&nbsp;</dd>
-            <dd id="kpi-week-change" class="change"></dd>
-            <dd class="kpi-help">
+            <dt>
+              Closed within 7 days
               <button
                 type="button"
                 class="help"
@@ -175,14 +174,14 @@
                   are not yet 7 days old, so recent and older periods are judged by the same rule.
                 </p>
               </div>
-            </dd>
+            </dt>
+            <dd id="kpi-week" class="kpi-value">–</dd>
+            <dd id="kpi-week-note" class="note">&nbsp;</dd>
+            <dd id="kpi-week-change" class="note change"></dd>
           </div>
           <div class="card">
-            <dt>Median time to close</dt>
-            <dd id="kpi-median" class="kpi-value">–</dd>
-            <dd id="kpi-median-note" class="note">&nbsp;</dd>
-            <dd id="kpi-median-change" class="note"></dd>
-            <dd class="kpi-help">
+            <dt>
+              Median time to close
               <button
                 type="button"
                 class="help"
@@ -206,7 +205,10 @@
                   better. That is why this figure is not compared.
                 </p>
               </div>
-            </dd>
+            </dt>
+            <dd id="kpi-median" class="kpi-value">–</dd>
+            <dd id="kpi-median-note" class="note">&nbsp;</dd>
+            <dd id="kpi-median-change" class="note"></dd>
           </div>
         </dl>
 
@@ -232,7 +234,7 @@
       <section id="breakdown" aria-labelledby="breakdown-heading">
         <h2 id="breakdown-heading">By type and place</h2>
         <div class="breakdown">
-          <section class="card types-card" aria-labelledby="types-heading">
+          <section class="card bars-card" aria-labelledby="types-heading">
             <div class="card-title">
               <h3 id="types-heading">Top complaint types</h3>
               <button
@@ -254,6 +256,7 @@
             <div class="chart chart-bars" style="--bars: {{typeCount}}">
               <canvas id="types-chart" role="img"></canvas>
             </div>
+            <p class="note">Click a bar to filter the page by it.</p>
             <details>
               <summary>
                 View as table<span class="visually-hidden">: top complaint types</span>
@@ -261,42 +264,72 @@
               <table id="types-table"></table>
             </details>
           </section>
-          <section class="card" aria-labelledby="areas-heading">
+          <section class="card bars-card" aria-labelledby="areas-heading">
             <div class="card-title">
               <h3 id="areas-heading">Median hours to close, by {{areaLabel}}</h3>
               <button
                 type="button"
                 class="help"
                 popovertarget="help-areas"
-                aria-label="How is the time by {{areaLabel}} measured?"
+                aria-label="About the figures by {{areaLabel}}"
               >
                 ?
               </button>
               <div id="help-areas" class="help-text" popover>
-                <p>The median time between opening and closing, for closed requests only.</p>
+                <p>
+                  Median time is the time between opening and closing, for closed requests only.
+                  Within 7 days is the share of requests at least 7 days old that were closed that
+                  fast.
+                </p>
                 <p>{{areasNote}}</p>
               </div>
             </div>
-            <p id="areas-summary" class="note">&nbsp;</p>
+            <fieldset id="measure" class="choices">
+              <legend class="visually-hidden">What to compare</legend>
+              <label
+                ><input type="radio" name="measure" value="requests" form="filter-form" />
+                Requests</label
+              >
+              <label
+                ><input type="radio" name="measure" value="median" form="filter-form" checked />
+                Median time</label
+              >
+              <label
+                ><input type="radio" name="measure" value="week" form="filter-form" /> Within 7
+                days</label
+              >
+            </fieldset>
             <div class="chart chart-bars" style="--bars: {{areaCount}}">
               <canvas id="areas-chart" role="img"></canvas>
             </div>
+            <p id="areas-summary" class="note">&nbsp;</p>
             <details>
               <summary>
-                View as table<span class="visually-hidden">: median hours by {{areaLabel}}</span>
+                View as table<span id="areas-toggle" class="visually-hidden"
+                  >: median hours by {{areaLabel}}</span
+                >
               </summary>
               <table id="areas-table"></table>
             </details>
           </section>
-          <section class="card map-card" aria-labelledby="map-heading">
+          <section id="map-card" class="card map-card" aria-labelledby="map-heading">
             <h3 id="map-heading">Map</h3>
             <p id="map-summary" class="note">&nbsp;</p>
             <a class="skip-link" href="#after-map">Skip the map</a>
-            <div
-              id="map-canvas"
-              role="application"
-              aria-label="Map of sampled requests. Arrow keys move it, plus and minus zoom. The table after the map has the counts by {{areaLabel}}."
-            ></div>
+            <div class="map-frame">
+              <button type="button" id="map-size" class="map-size">
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path class="icon-expand" d="M10 2h4v4M14 2L9 7M6 14H2v-4M2 14l5-5" />
+                  <path class="icon-shrink" d="M9 3v4h4M9 7l5-5M7 13V9H3M7 9l-5 5" />
+                </svg>
+                <span id="map-size-label">Expand map</span>
+              </button>
+              <div
+                id="map-canvas"
+                role="application"
+                aria-label="Map of sampled requests. Arrow keys move it, plus and minus zoom. The table after the map has the counts by {{areaLabel}}."
+              ></div>
+            </div>
             <p id="map-note" class="note" role="status"></p>
           </section>
           <section

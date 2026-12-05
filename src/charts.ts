@@ -44,19 +44,25 @@ export function setUpCharts(): void {
 }
 
 export interface Bar {
+  /** What the bar stands for, as a value of a filter. */
+  id: string;
   label: string;
   value: number | null;
+  /** The short value beside the bar. */
+  text: string;
+  /** The full value in the tooltip. */
+  detail: string;
   selected: boolean;
 }
 
 /**
- * `format` writes the short value beside a bar, `describe` the full one in the tooltip.
- *
  * Horizontal bars with the value printed at the end of each, so no value axis is needed.
+ *
+ * A click anywhere in a row, its name included, calls `onSelect`.
  */
 export function createBarChart(
   canvas: HTMLCanvasElement,
-  { format, describe }: Record<'format' | 'describe', (value: number | null) => string>,
+  onSelect: (bar: Bar) => void,
 ): (bars: readonly Bar[], description: string) => void {
   let current: readonly Bar[] = [];
 
@@ -71,7 +77,7 @@ export function createBarChart(
       chart.getDatasetMeta(0).data.forEach((element, index) => {
         const value = current[index]?.value ?? null;
         const end = value === null ? scales.x?.getPixelForValue(0) : element.x;
-        ctx.fillText(format(value), (end ?? 0) + 6, element.y);
+        ctx.fillText(current[index]?.text ?? '', (end ?? 0) + 6, element.y);
       });
       ctx.restore();
     },
@@ -79,7 +85,7 @@ export function createBarChart(
 
   const chart = new Chart<'bar', (number | null)[], string>(canvas, {
     type: 'bar',
-    data: { labels: [], datasets: [{ data: [], maxBarThickness: 20, borderRadius: 4 }] },
+    data: { labels: [], datasets: [{ data: [], maxBarThickness: 24, borderRadius: 4 }] },
     options: {
       indexAxis: 'y',
       layout: { padding: { right: 64 } },
@@ -109,12 +115,22 @@ export function createBarChart(
       plugins: {
         tooltip: {
           callbacks: {
-            label: (item) => describe(current[item.dataIndex]?.value ?? null),
+            label: (item) => current[item.dataIndex]?.detail ?? '',
+            footer: ([item]) =>
+              item && current[item.dataIndex]?.selected ? 'Click to show all' : 'Click to filter',
           },
         },
       },
     },
     plugins: [valueLabels],
+  });
+
+  // Chart.js has an option for clicks, but that leaves out the names beside the bars.
+  canvas.addEventListener('click', ({ offsetY }) => {
+    const { chartArea, scales } = chart;
+    if (offsetY < chartArea.top || offsetY > chartArea.bottom) return;
+    const bar = current[scales.y?.getValueForPixel(offsetY) ?? -1];
+    if (bar) onSelect(bar);
   });
 
   return (bars, description) => {
