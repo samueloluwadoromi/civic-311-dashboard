@@ -26,9 +26,41 @@ Chart.register(
 /** Below this chart width, names wrap earlier so that they fit beside the bars. */
 const narrowChartWidth = 400;
 
+/** The colours of the current theme, as far as they were needed. */
+const colors = new Map<string, string>();
+const probe = document.createElement('span');
+
 /** Reads a colour from styles.css, so the palette lives in one place. */
-const color = (name: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+function color(name: string): string {
+  let value = colors.get(name);
+  if (value === undefined) {
+    // The variable itself holds both themes. Only a property that uses it has the resolved colour.
+    probe.style.color = `var(--${name})`;
+    document.body.append(probe);
+    value = getComputedStyle(probe).color;
+    probe.remove();
+    colors.set(name, value);
+  }
+  return value;
+}
+
+/** Redraws the charts in the colours of the current theme. */
+export function updateChartColors(): void {
+  colors.clear();
+  Chart.defaults.color = color('ink-muted');
+  Chart.defaults.borderColor = color('border');
+  Chart.defaults.set('plugins.tooltip', {
+    backgroundColor: color('ink'),
+    titleColor: color('surface'),
+    bodyColor: color('surface'),
+    footerColor: color('surface'),
+  });
+  for (const chart of Object.values(Chart.instances)) {
+    // A running animation would end in the old colours.
+    chart.stop();
+    chart.update('none');
+  }
+}
 
 export function setUpCharts(): void {
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -36,11 +68,10 @@ export function setUpCharts(): void {
   if (reduceMotion) Chart.defaults.animation = false;
   else Chart.defaults.set('animation', { duration: 300 });
   Chart.defaults.maintainAspectRatio = false;
-  Chart.defaults.color = color('ink-muted');
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.font.size = 13;
   Chart.defaults.plugins.tooltip.displayColors = false;
-  Chart.defaults.plugins.tooltip.backgroundColor = color('ink');
+  updateChartColors();
 }
 
 export interface Bar {
@@ -85,7 +116,21 @@ export function createBarChart(
 
   const chart = new Chart<'bar', (number | null)[], string>(canvas, {
     type: 'bar',
-    data: { labels: [], datasets: [{ data: [], maxBarThickness: 24, borderRadius: 4 }] },
+    data: {
+      labels: [],
+      datasets: [
+        {
+          data: [],
+          maxBarThickness: 24,
+          borderRadius: 4,
+          backgroundColor: ({ dataIndex }) => {
+            const isInBackground =
+              !current[dataIndex]?.selected && current.some(({ selected }) => selected);
+            return color(isInBackground ? 'series-muted' : 'series');
+          },
+        },
+      ],
+    },
     options: {
       indexAxis: 'y',
       layout: { padding: { right: 64 } },
@@ -95,7 +140,6 @@ export function createBarChart(
         x: { beginAtZero: true, display: false },
         y: {
           grid: { display: false },
-          border: { color: color('border') },
           ticks: {
             autoSkip: false,
             callback(_value, index) {
@@ -107,7 +151,7 @@ export function createBarChart(
               // Chart.js draws each array item on its own line.
               return wrapText(bar.selected ? `▸ ${bar.label}` : bar.label, lineLength, maxLines);
             },
-            color: color('ink'),
+            color: () => color('ink'),
             font: (context) => ({ weight: current[context.index]?.selected ? 'bold' : 'normal' }),
           },
         },
@@ -135,15 +179,9 @@ export function createBarChart(
 
   return (bars, description) => {
     current = bars;
-    const anySelected = bars.some(({ selected }) => selected);
     chart.data.labels = bars.map(({ label }) => label);
     const [dataset] = chart.data.datasets;
-    if (dataset) {
-      dataset.data = bars.map(({ value }) => value);
-      dataset.backgroundColor = bars.map(({ selected }) =>
-        color(anySelected && !selected ? 'series-muted' : 'series'),
-      );
-    }
+    if (dataset) dataset.data = bars.map(({ value }) => value);
     canvas.ariaLabel = description;
     // styles.css turns the number of bars into a height.
     canvas.parentElement?.style.setProperty('--bars', String(bars.length));
@@ -198,16 +236,18 @@ export function createLineChart(
         {
           ...lineStyle,
           data: [],
-          borderColor: color('series'),
-          backgroundColor: color('series'),
-          pointHoverBorderColor: color('surface'),
+          borderColor: () => color('series'),
+          backgroundColor: () => color('series'),
+          pointHoverBackgroundColor: () => color('series'),
+          pointHoverBorderColor: () => color('surface'),
         },
         {
           ...lineStyle,
           data: [],
-          borderColor: color('series-muted'),
-          backgroundColor: color('series-muted'),
-          pointHoverBorderColor: color('surface'),
+          borderColor: () => color('series-muted'),
+          backgroundColor: () => color('series-muted'),
+          pointHoverBackgroundColor: () => color('series-muted'),
+          pointHoverBorderColor: () => color('surface'),
           borderDash: [6, 4],
           order: 1, // Behind the first one.
         },
@@ -218,13 +258,12 @@ export function createLineChart(
       scales: {
         x: {
           grid: { display: false },
-          border: { color: color('border') },
           ticks: { maxRotation: 0, autoSkipPadding: 16 },
         },
         y: {
           beginAtZero: true,
           border: { display: false },
-          grid: { color: color('grid') },
+          grid: { color: () => color('grid') },
           ticks: { precision: 0, maxTicksLimit: 5, callback: (value) => format(Number(value)) },
         },
       },

@@ -21,6 +21,9 @@ It is a static site. It has no server, no database, no accounts and no API keys,
 - An address that holds the filters, so a link or a bookmark opens the same view
 - The filters stay on screen while you scroll. On phones they fold behind a button that says what is chosen.
 - Short explanations of how each figure is measured, behind a question mark
+- A download of every figure on the page, as a CSV file that spreadsheets open
+- A light and a dark theme. The page follows the device until you choose the other one, and remembers that.
+- A picture and a description when someone shares a link to a city's page
 - A switch between the saved snapshot and live data, for New York and Austin, for the latest 7 or 30 days without a comparison
 - A warning when a city has stopped publishing, or when the saved copy has not been refreshed
 - Links between the cities. They are not ranked against each other, because each names and closes requests in its own way.
@@ -35,13 +38,14 @@ npm run dev       # Start the site locally, and print its address
 npm run snapshot  # Optional: download the newest data of every city (takes 10 to 15 minutes)
 ```
 
-| Command             | What it does                                                     |
-| ------------------- | ---------------------------------------------------------------- |
-| `npm run build`     | Checks the types and builds the site into `dist/`                |
-| `npm run preview`   | Serves the built site                                            |
-| `npm test`          | Runs the unit tests                                              |
-| `npm run test:a11y` | Runs the accessibility tests on the built site, so build first   |
-| `npm run lint`      | Runs ESLint and checks the formatting. `npm run format` fixes it |
+| Command             | What it does                                                           |
+| ------------------- | ---------------------------------------------------------------------- |
+| `npm run build`     | Checks the types and builds the site into `dist/`                      |
+| `npm run preview`   | Serves the built site                                                  |
+| `npm test`          | Runs the unit tests                                                    |
+| `npm run test:a11y` | Runs the accessibility tests on the built site, so build first         |
+| `npm run previews`  | Draws the link preview pictures again, after a new city or new colours |
+| `npm run lint`      | Runs ESLint and checks the formatting. `npm run format` fixes it       |
 
 To update one city only, name it: `npm run snapshot -- austin`.
 
@@ -106,7 +110,7 @@ The target is WCAG 2.1 level AA.
 
 **How it is tested**
 
-[Playwright](https://playwright.dev) and [axe](https://github.com/dequelabs/axe-core) test every city's page at desktop and phone width, on every pull request and before every deployment. Any axe violation fails the build, whatever its severity. The tests also cover keyboard use, the filter bar, explanations, how much the page moves while loading, reflow with every area and complaint type in several date ranges, comparisons, failures, text spacing and reduced motion.
+[Playwright](https://playwright.dev) and [axe](https://github.com/dequelabs/axe-core) test every city's page at desktop and phone width, on every pull request and before every deployment. Any axe violation fails the build, whatever its severity, in the light and in the dark theme. Unit tests check the contrast of the colours in the charts, which axe cannot see. The tests also cover keyboard use, the filter bar, explanations, how much the page moves while loading, reflow with every area and complaint type in several date ranges, comparisons, failures, text spacing and reduced motion.
 
 Axe skips a rule when the rule itself crashes, and then still reports no violations. Leaflet's map tiles caused exactly that for colour contrast, so the tests also fail when a rule crashes or when hardly any contrast was measured.
 
@@ -134,7 +138,13 @@ Axe skips a rule when the rule itself crashes, and then still reports no violati
 
 **Links are checked.** The page only accepts values from a link that exist in its data, and says so when one does not, for example because a month is older than the history. It never repeats unknown text from a link. Choosing a filter replaces the address instead of adding to the history, so the back button leaves the page. Live data is not part of a link, because it is slow.
 
-**One colour family.** All colours are shades of one brown, set at the top of `src/styles.css`. Text has a contrast of at least 4.5 to 1, and lines and bars at least 3 to 1. In charts, the earlier period is also dashed and the selected bar also has a bold name.
+**One colour family.** All colours are shades of one brown, set at the top of `src/styles.css`, each with a value for the light and one for the dark theme. Text has a contrast of at least 4.5 to 1, and lines and bars at least 3 to 1. In charts, the earlier period is also dashed and the selected bar also has a bold name.
+
+**A dark map without a second map service.** OpenStreetMap's pictures exist in light only. In the dark theme, a filter in the browser inverts and mutes them, so no other provider or key is needed.
+
+**One file with all figures.** The download has one row per figure, with the dates and filters it belongs to, so it can be sorted and filtered. It has exact values where the page rounds. Names that start like a formula get an apostrophe in front, because spreadsheets would run them.
+
+**Link pictures have no figures.** They would be outdated after a week. Links with filters show the same picture as the city's page, because a static site cannot draw one for each link.
 
 **Explanations use the browser's own popovers.** They open, close with Escape and return the focus without any code here. Browsers that cannot place them next to their button show them in the middle of the screen.
 
@@ -148,7 +158,8 @@ Any city that publishes 311 data on a Socrata portal should work. So should one 
 
 1. Describe it in `src/config.ts`: the data service, the dataset, its column names, the statuses that mean "closed", the areas and the edges of the map. Add `live` only if its API answers quickly. Then add it to `cities`.
 2. Run `npm run snapshot -- <city>`. It downloads two years of data, and stops with a message when something does not match.
-3. Run `npm test`, `npm run build` and `npm run test:a11y`. The tests cover every city in the list.
+3. Run `npm run previews` for its link picture.
+4. Run `npm test`, `npm run build` and `npm run test:a11y`. The tests cover every city in the list.
 
 ## Project structure
 
@@ -161,8 +172,10 @@ Any city that publishes 311 data on a Socrata portal should work. So should one 
 | `src/state.ts`               | Filters, and the figures that belong to them               |
 | `src/charts.ts`, `map.ts`    | Charts and map                                             |
 | `src/tables.ts`, `format.ts` | Accessible tables, and the wording of numbers and dates    |
+| `src/csv.ts`, `theme.ts`     | The download, and the light and dark theme                 |
 | `src/main.ts`                | Connects the parts to the page                             |
 | `scripts/build-snapshot.mjs` | Builds the cities' files in `public/data`                  |
+| `scripts/build-previews.mjs` | Draws the link preview pictures in `public/previews`       |
 | `scripts/socrata.ts`         | Downloads from cities on Socrata                           |
 | `scripts/arcgis.ts`          | Downloads from cities on ArcGIS                            |
 | `tests/`                     | Unit tests (`.test.ts`) and browser tests (`.spec.ts`)     |

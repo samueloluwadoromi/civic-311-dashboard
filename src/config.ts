@@ -299,6 +299,9 @@ export const minneapolis: ArcgisCity = {
 /** In the order of the city picker. The first one is the site's home page. */
 export const cities: readonly CityConfig[] = [newYork, chicago, sanFrancisco, austin, minneapolis];
 
+/** The picture that apps show with a link to the city's page, below `public`. */
+export const previewPath = ({ slug }: CityConfig) => `previews/${slug}.png`;
+
 /** Address of a city's page, relative to the site's root. */
 export const pagePath = (city: CityConfig) => (city === cities[0] ? '' : `${city.slug}/`);
 
@@ -322,6 +325,10 @@ export const settings = {
   refreshMonths: 2,
   /** Upper limit on the points sampled for the map. */
   mapSampleSize: 2000,
+  /** Where the browser remembers the light or dark theme. Other sites of the same owner share that place. */
+  themeKey: 'civic-311-dashboard-theme',
+  /** Size of the link preview pictures in pixels, which is what most apps ask for. */
+  preview: { width: 1200, height: 630 },
   /** Leaflet tile address. Check the provider's usage policy before changing it. */
   tileUrl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   /** HTML credit required by the tile provider, shown on the map. */

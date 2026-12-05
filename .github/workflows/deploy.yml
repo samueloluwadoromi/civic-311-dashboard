@@ -34,6 +34,7 @@ jobs:
         env:
           # Follows the repository's name, in case it is not civic-311-dashboard.
           BASE_PATH: /${{ github.event.repository.name }}/
+          SITE_ORIGIN: https://${{ github.repository_owner }}.github.io
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

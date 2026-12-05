@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addDays } from '../src/aggregate.ts';
@@ -87,6 +88,29 @@ const mapZoom = (page: Page) =>
     return Math.max(...tiles.map(({ src }) => Number(new URL(src).pathname.split('/')[1])));
   });
 
+/** The colour that fills most of the chart of complaint types. */
+const chartColor = (page: Page) =>
+  page.locator('#types-chart').evaluate((canvas: HTMLCanvasElement) => {
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    const counts = new Map<string, number>();
+    for (let index = 0; index < data.length; index += 4) {
+      if (data[index + 3] !== 255) continue;
+      const color = `rgb(${data.slice(index, index + 3).join(', ')})`;
+      counts.set(color, (counts.get(color) ?? 0) + 1);
+    }
+    return [...counts].sort(([, one], [, other]) => other - one)[0]?.[0];
+  });
+/** The colour it should have in the current theme. */
+const seriesColor = (page: Page) =>
+  page.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.color = 'var(--series)';
+    document.body.append(probe);
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  });
+
 /** On phones, the filters are behind a button. */
 async function openFilters(page: Page) {
   const toggle = page.locator('#filter-toggle');
@@ -128,90 +152,94 @@ for (const city of cities) {
       await expect(status(page)).toContainText('from the saved snapshot');
     });
 
-    test.describe('axe finds no violations', () => {
-      test('on the first view', async ({ page }) => {
-        await expectNoViolations(page);
-      });
+    for (const colorScheme of ['light', 'dark'] as const) {
+      test.describe(`axe finds no violations in the ${colorScheme} theme`, () => {
+        test.use({ colorScheme });
 
-      test('with filters applied and every table open', async ({ page }) => {
-        await chooseRange(page, shortRange);
-        await choose(page, 'area', { index: city.areas.length });
-        await choose(page, 'type', { index: 2 });
-        for (const toggle of await page.locator('summary').all()) await toggle.click();
-        await expect(page.locator('#timeline-table')).toBeVisible();
-        await expectNoViolations(page);
-      });
-
-      test('with filter tags and another area chart', async ({ page }) => {
-        await choose(page, 'area', { index: 1 });
-        await choose(page, 'compare', 'last-year');
-        await page.getByRole('radio', { name: 'Within 7 days' }).check();
-        await expect(page.locator('#active-filters button')).toHaveCount(2);
-        await expectNoViolations(page);
-      });
-
-      test('with the map expanded', async ({ page }) => {
-        await page.getByRole('button', { name: 'Expand map' }).click();
-        await expectNoViolations(page);
-      });
-
-      test('with an explanation open', async ({ page }) => {
-        await page.locator('[popovertarget=help-median]').click();
-        await expect(page.locator('#help-median')).toBeVisible();
-        await expectNoViolations(page);
-      });
-
-      test('with 12 months shown', async ({ page }) => {
-        await chooseRange(page, yearRange);
-        for (const toggle of await page.locator('summary').all()) await toggle.click();
-        await expect(page.locator('#timeline-table tbody tr')).toHaveCount(12);
-        await expectNoViolations(page);
-      });
-
-      test('with a comparison and every table open', async ({ page }) => {
-        await choose(page, 'compare', 'last-year');
-        await expect(status(page)).toContainText('Compared with');
-        for (const toggle of await page.locator('summary').all()) await toggle.click();
-        await expect(page.locator('#timeline-legend')).toBeVisible();
-        await expectNoViolations(page);
-      });
-
-      test('after a date range fails to load', async ({ page }) => {
-        const initial = (await status(page).textContent()) ?? '';
-        await page.route(`**/${dataPath(city, yearRange)}`, (route) => route.abort());
-        await choose(page, 'range', yearRange);
-        await expect(page.getByRole('alert')).toContainText('could not be loaded');
-        await expect(filter(page, 'range')).toHaveValue(initialRange);
-        await expect(status(page)).toHaveText(initial);
-        await expectNoViolations(page);
-      });
-
-      test('with a map popup open', async ({ page }) => {
-        const point = await openWithOnePoint(page, city);
-        await point.press('Enter');
-        await expect(page.locator('.leaflet-popup')).toHaveCSS('opacity', '1'); // Faded in.
-        await expectNoViolations(page);
-      });
-
-      if (city.live) {
-        test('while live data is loading', async ({ page }) => {
-          await page.route(dataService, () => {}); // Never answers.
-          await chooseLive(page);
-          await expect(page.getByRole('progressbar')).toBeVisible();
+        test('on the first view', async ({ page }) => {
           await expectNoViolations(page);
         });
 
-        test('after live data fails', async ({ page }) => {
-          await page.route(dataService, (route) => route.fulfill({ status: 400, json: {} }));
-          await openFilters(page);
-          await page.getByRole('radio', { name: 'Live data' }).click();
-          await expect(page.getByRole('alert')).toContainText('Live data could not be loaded');
-          await expect(page.getByRole('radio', { name: 'Snapshot' })).toBeChecked();
-          await expect(status(page)).toContainText('from the saved snapshot');
+        test('with filters applied and every table open', async ({ page }) => {
+          await chooseRange(page, shortRange);
+          await choose(page, 'area', { index: city.areas.length });
+          await choose(page, 'type', { index: 2 });
+          for (const toggle of await page.locator('summary').all()) await toggle.click();
+          await expect(page.locator('#timeline-table')).toBeVisible();
           await expectNoViolations(page);
         });
-      }
-    });
+
+        test('with filter tags and another area chart', async ({ page }) => {
+          await choose(page, 'area', { index: 1 });
+          await choose(page, 'compare', 'last-year');
+          await page.getByRole('radio', { name: 'Within 7 days' }).check();
+          await expect(page.locator('#active-filters button')).toHaveCount(2);
+          await expectNoViolations(page);
+        });
+
+        test('with the map expanded', async ({ page }) => {
+          await page.getByRole('button', { name: 'Expand map' }).click();
+          await expectNoViolations(page);
+        });
+
+        test('with an explanation open', async ({ page }) => {
+          await page.locator('[popovertarget=help-median]').click();
+          await expect(page.locator('#help-median')).toBeVisible();
+          await expectNoViolations(page);
+        });
+
+        test('with 12 months shown', async ({ page }) => {
+          await chooseRange(page, yearRange);
+          for (const toggle of await page.locator('summary').all()) await toggle.click();
+          await expect(page.locator('#timeline-table tbody tr')).toHaveCount(12);
+          await expectNoViolations(page);
+        });
+
+        test('with a comparison and every table open', async ({ page }) => {
+          await choose(page, 'compare', 'last-year');
+          await expect(status(page)).toContainText('Compared with');
+          for (const toggle of await page.locator('summary').all()) await toggle.click();
+          await expect(page.locator('#timeline-legend')).toBeVisible();
+          await expectNoViolations(page);
+        });
+
+        test('after a date range fails to load', async ({ page }) => {
+          const initial = (await status(page).textContent()) ?? '';
+          await page.route(`**/${dataPath(city, yearRange)}`, (route) => route.abort());
+          await choose(page, 'range', yearRange);
+          await expect(page.getByRole('alert')).toContainText('could not be loaded');
+          await expect(filter(page, 'range')).toHaveValue(initialRange);
+          await expect(status(page)).toHaveText(initial);
+          await expectNoViolations(page);
+        });
+
+        test('with a map popup open', async ({ page }) => {
+          const point = await openWithOnePoint(page, city);
+          await point.press('Enter');
+          await expect(page.locator('.leaflet-popup')).toHaveCSS('opacity', '1'); // Faded in.
+          await expectNoViolations(page);
+        });
+
+        if (city.live) {
+          test('while live data is loading', async ({ page }) => {
+            await page.route(dataService, () => {}); // Never answers.
+            await chooseLive(page);
+            await expect(page.getByRole('progressbar')).toBeVisible();
+            await expectNoViolations(page);
+          });
+
+          test('after live data fails', async ({ page }) => {
+            await page.route(dataService, (route) => route.fulfill({ status: 400, json: {} }));
+            await openFilters(page);
+            await page.getByRole('radio', { name: 'Live data' }).click();
+            await expect(page.getByRole('alert')).toContainText('Live data could not be loaded');
+            await expect(page.getByRole('radio', { name: 'Snapshot' })).toBeChecked();
+            await expect(status(page)).toContainText('from the saved snapshot');
+            await expectNoViolations(page);
+          });
+        }
+      });
+    }
 
     test.describe('keyboard', () => {
       test('the first Tab stop skips to the main content', async ({ page }) => {
@@ -225,8 +253,8 @@ for (const city of cities) {
       test('Tab reaches every control and leaves the map again', async ({ page }) => {
         await openFilters(page);
         await page.evaluate(() => {
-          (document.activeElement as HTMLElement).blur();
-          getSelection()?.setPosition(document.body, 0); // Where Tab starts from.
+          // Where Tab starts from. Without this it goes on after the button that opened the filters.
+          document.querySelector<HTMLElement>('.skip-link')?.focus();
         });
         const reached = new Set<string>();
         for (let presses = 0; presses < 200; presses += 1) {
@@ -265,6 +293,10 @@ for (const city of cities) {
           'filter-type',
           'filter-compare',
           'Reset filters',
+          'theme-toggle',
+          'download',
+          'Minneapolis',
+          'About this data',
           'View as table: top complaint types',
           'Skip the map',
           'map-size',
@@ -820,6 +852,105 @@ for (const city of cities) {
     test('live data is offered only where the city has it', async ({ page }) => {
       await openFilters(page);
       await expect(page.locator('#source-form').getByRole('radio')).toHaveCount(city.live ? 2 : 0);
+    });
+
+    test('the theme follows the device until the button changes it', async ({ page }) => {
+      const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+      const chartColors = () => chartColor(page);
+      const series = () => seriesColor(page);
+
+      const light = await background();
+      const lightSeries = await series();
+      await expect.poll(chartColors).toBe(lightSeries);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect.poll(background).not.toBe(light);
+      const dark = await background();
+      const darkSeries = await series();
+      expect(darkSeries).not.toBe(lightSeries);
+      await expect.poll(chartColors).toBe(darkSeries);
+
+      await page.getByRole('button', { name: 'Light mode' }).press('Enter');
+      await expect(page.getByRole('button', { name: 'Dark mode' })).toBeFocused();
+      expect(await background()).toBe(light);
+      await expect.poll(chartColors).toBe(lightSeries);
+      // The choice stays, also on the pages of the other cities.
+      await page.reload();
+      expect(await background()).toBe(light);
+      await page.goto(`./${pagePath(cities.find((other) => other !== city) ?? city)}`);
+      expect(await background()).toBe(light);
+
+      // Back to what the device uses, so the page follows the device again.
+      await page.getByRole('button', { name: 'Dark mode' }).click();
+      expect(await background()).toBe(dark);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await expect.poll(background).toBe(light);
+    });
+
+    // The same code for every city, and slow.
+    if (city === cities[0]) {
+      test('a change of theme while the charts appear does not get lost', async ({ page }) => {
+        // Chart.js ends its first animation, after 300 ms, by putting back the options it began with.
+        const stale: number[] = [];
+        for (let delay = 240; delay <= 340; delay += 10) {
+          await page.evaluate(() => localStorage.clear());
+          await page.reload();
+          await page.evaluate(async (time) => {
+            const main = document.getElementById('main');
+            while (main?.dataset.loading !== undefined) await new Promise(requestAnimationFrame);
+            await new Promise((resolve) => setTimeout(resolve, time));
+            document.getElementById('theme-toggle')?.click();
+          }, delay);
+          await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+          await page.waitForTimeout(400);
+          if ((await chartColor(page)) !== (await seriesColor(page))) stale.push(delay);
+        }
+        expect(stale).toEqual([]);
+      });
+    }
+
+    test('the theme is there before the page is drawn', async ({ page }) => {
+      await page.getByRole('button', { name: 'Dark mode' }).click();
+      await page.route('**/*.js', (route) => route.abort());
+      await page.reload();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      expect(
+        await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme),
+      ).toBe('dark');
+    });
+
+    test('the figures on the page can be downloaded', async ({ page }) => {
+      await choose(page, 'area', { index: 1 });
+      await expect(status(page)).toContainText(city.areas[0]?.label ?? '');
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.getByRole('button', { name: 'Download these figures (CSV)' }).press('Enter'),
+      ]);
+      expect(download.suggestedFilename()).toMatch(
+        new RegExp(`^311-${city.slug}-[\\d-]{10}-to-[\\d-]{10}\\.csv$`),
+      );
+      const text = await readFile(await download.path(), 'utf8');
+      const total = (await page.locator('#kpi-total').textContent())?.replaceAll(',', '');
+      const [, totals] = text.split('\r\n');
+      expect(totals).toContain(`${city.name},Saved snapshot,Current,Total,`);
+      expect(totals).toContain(`,${city.areas[0]?.label},All,${total},`);
+    });
+
+    test('a shared link has a picture and a description', async ({ page, request }) => {
+      const meta = (name: string) =>
+        page.locator(`meta[property="${name}"], meta[name="${name}"]`).getAttribute('content');
+      expect(await meta('og:title')).toBe(`${city.name} 311 Dashboard`);
+      expect(await meta('og:description')).toContain(city.name);
+      expect(await meta('twitter:card')).toBe('summary_large_image');
+      expect(await meta('og:image:alt')).toContain(city.name);
+      // Other sites need complete addresses.
+      const { pathname } = new URL(page.url());
+      const address = new URL((await meta('og:url')) ?? '');
+      expect(address.protocol).toBe('https:');
+      expect(address.pathname).toBe(pathname);
+      const picture = new URL((await meta('og:image')) ?? '');
+      expect(picture.origin).toBe(address.origin);
+      const response = await request.get(picture.pathname);
+      expect(response.headers()['content-type']).toBe('image/png');
     });
 
     test('the page names its city and links to the others', async ({ page }) => {

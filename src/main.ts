@@ -1,8 +1,15 @@
 import './styles.css';
 import { ALL, type Stats } from './aggregate.ts';
 import { loadLiveView } from './api.ts';
-import { createBarChart, createLineChart, setUpCharts, type Bar } from './charts.ts';
+import {
+  createBarChart,
+  createLineChart,
+  setUpCharts,
+  updateChartColors,
+  type Bar,
+} from './charts.ts';
 import { cities, dataPath, settings, type SocrataCity } from './config.ts';
+import { csvFileName, toCsv } from './csv.ts';
 import {
   capitalize,
   formatChange,
@@ -40,6 +47,7 @@ import {
   type Filters,
 } from './state.ts';
 import { renderTable, type TableRow } from './tables.ts';
+import { setUpTheme } from './theme.ts';
 
 function byId<Type extends HTMLElement>(id: string, type: new () => Type): Type {
   const element = document.getElementById(id);
@@ -477,6 +485,16 @@ function setUpFilterBar(): void {
   ).observe(bar);
 }
 
+/** Saves the figures of a view as a file that spreadsheets open. */
+function download(view: DashboardView): void {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([toCsv(city, view)], { type: 'text/csv' }));
+  link.download = csvFileName(city, view);
+  link.click();
+  // Safari reads the address a moment after the click.
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}
+
 async function loadData<Content>(name: string, signal?: AbortSignal): Promise<Content> {
   const url = `${import.meta.env.BASE_URL}${dataPath(city, name)}`;
   const response = await fetch(url, signal ? { signal } : {});
@@ -490,6 +508,7 @@ async function start(): Promise<void> {
   const liveChoice = byId('source-live', HTMLInputElement);
   const progress = byId('progress', HTMLProgressElement);
   const main = byId('main', HTMLElement);
+  const downloadButton = byId('download', HTMLButtonElement);
   setUpFilterBar();
   const index = await loadData<CityIndex>('index');
 
@@ -531,6 +550,7 @@ async function start(): Promise<void> {
   let shownView: DashboardView | null = null;
   const show = (view: DashboardView) => {
     shownView = view;
+    downloadButton.disabled = false;
     const isLive = view.source === 'live';
     asOf.dateTime = isLive ? view.end : index.data_end;
     asOf.textContent = formatDay(asOf.dateTime);
@@ -665,6 +685,9 @@ async function start(): Promise<void> {
       });
   };
 
+  downloadButton.addEventListener('click', () => {
+    if (shownView) download(shownView);
+  });
   filterForm.addEventListener('change', render);
   byId('measure', HTMLElement).addEventListener('change', () => {
     if (!shownView) return;
@@ -690,6 +713,8 @@ async function start(): Promise<void> {
   openAddress();
 }
 
+// Not part of start(), so it also works when the data cannot be loaded.
+setUpTheme(byId('theme-toggle', HTMLButtonElement), updateChartColors);
 start().catch((error: unknown) => {
   console.error(error);
   delete byId('main', HTMLElement).dataset.loading;

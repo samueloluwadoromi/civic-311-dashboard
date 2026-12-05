@@ -1,10 +1,20 @@
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
-import { cities, dataPath, pagePath, settings, type CityConfig } from './src/config.ts';
+import {
+  cities,
+  dataPath,
+  pagePath,
+  previewPath,
+  settings,
+  type CityConfig,
+} from './src/config.ts';
 import { formatDay } from './src/format.ts';
 import type { CityIndex } from './src/period.ts';
 import { dataAgeNotice } from './src/state.ts';
+
+/** Link previews need complete addresses. deploy.yml sets this to the address of the repository's owner. */
+const siteOrigin = process.env.SITE_ORIGIN ?? 'https://samueloluwadoromi.github.io';
 
 const escapeHtml = (text: string) =>
   text
@@ -28,6 +38,12 @@ function fillTemplate(html: string, city: CityConfig, base: string): string {
     // As of the day it was saved. The page itself adds the warning about old copies.
     dataAge: dataAgeNotice(index, index.generated_at.slice(0, 10)) ?? '',
     slug: city.slug,
+    description: `What people in ${city.name} report to 311, where, and how fast the city resolves it.`,
+    pageUrl: siteOrigin + base + pagePath(city),
+    previewUrl: siteOrigin + base + previewPath(city),
+    previewWidth: String(settings.preview.width),
+    previewHeight: String(settings.preview.height),
+    themeKey: settings.themeKey,
     cityName: city.name,
     datasetName: city.dataset.name,
     datasetUrl: city.dataset.pageUrl,

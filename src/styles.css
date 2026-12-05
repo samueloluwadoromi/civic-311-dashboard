@@ -1,22 +1,23 @@
 /* Shades of one hue, that of --accent. It is too light for text and bars, so those use darker ones.
-   Sizes and colours come from these lists only. charts.ts reads the colours from here too. */
+   Sizes and colours come from these lists only. charts.ts reads the colours from here too.
+   The first of two colours is for the light theme, the second for the dark one. */
 :root {
-  color-scheme: light;
-  --ink: #2d2116;
-  --ink-muted: #604c39;
-  --page: #f7f2ed;
-  --surface: #fefcfb;
-  --border: #e1d1c1;
+  color-scheme: light dark;
+  --ink: light-dark(#2d2116, #f3e9df);
+  --ink-muted: light-dark(#604c39, #c9b39d);
+  --page: light-dark(#f7f2ed, #17110b);
+  --surface: light-dark(#fefcfb, #241b13);
+  --border: light-dark(#e1d1c1, #463627);
   --accent: #c4a484;
-  --brand: #3a2a1b;
+  --brand: light-dark(#3a2a1b, #32241a);
   --on-brand: #f7f2ed;
-  --link: #6b4724;
-  --focus: #6b4724;
-  --error: #a11616;
-  --series: #774f28;
-  --series-muted: #a4876a;
-  --grid: #ede3d9;
-  --control-border: #8c735a;
+  --link: light-dark(#6b4724, #dcb48c);
+  --focus: light-dark(#6b4724, #dcb48c);
+  --error: light-dark(#a11616, #ff9d92);
+  --series: light-dark(#774f28, #c38a52);
+  --series-muted: light-dark(#a4876a, #80664d);
+  --grid: light-dark(#ede3d9, #3a2d20);
+  --control-border: light-dark(#8c735a, #957a60);
   --text-small: 0.875rem;
   --text-title: 1.0625rem;
   --text-heading: 1.375rem;
@@ -25,7 +26,16 @@
   --space: 1rem;
   --space-large: 1.5rem;
   --radius: 0.625rem;
-  --shadow: 0 1px 2px rgb(44 35 25 / 8%);
+  --shadow: 0 1px 2px light-dark(rgb(44 35 25 / 8%), rgb(0 0 0 / 40%));
+}
+
+/* Set by index.html and theme.ts, from the device or the reader's choice. */
+[data-theme='light'] {
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
 }
 
 *,
@@ -128,6 +138,18 @@ main:focus,
   white-space: nowrap;
 }
 
+/* The words of a button with an icon. Phones only have room for the icon. */
+@media (max-width: 30rem) {
+  .icon-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .note {
   color: var(--ink-muted);
   font-size: var(--text-small);
@@ -154,11 +176,22 @@ main:focus,
 }
 
 .site-header .container {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.25rem var(--space-large);
+  gap: 0.25rem var(--space-small);
+}
+
+.site-header :is(h1, nav),
+.data-age {
+  grid-column: 1 / -1;
+}
+
+/* The title and the cities above each other, or next to each other where there is room. */
+@media (min-width: 60rem) {
+  .site-header :is(h1, nav) {
+    grid-column: auto;
+  }
 }
 
 .city-picker {
@@ -178,7 +211,7 @@ main:focus,
   text-decoration: none;
 }
 
-.site-header a:hover {
+.site-header :is(a, button):hover {
   border-radius: 0.375rem;
   background: color-mix(in srgb, var(--accent) 30%, var(--brand));
   box-shadow: 0 3px 10px rgb(0 0 0 / 55%);
@@ -198,8 +231,34 @@ main:focus,
 }
 
 .data-date {
-  flex-basis: 100%;
   font-size: var(--text-small);
+}
+
+.theme-toggle {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 0.375rem;
+  min-height: 0;
+  padding: 0.375rem 0.625rem;
+  border: 0;
+  background: none;
+  color: var(--on-brand);
+  font-size: var(--text-small);
+}
+
+.theme-toggle[hidden] {
+  display: none;
+}
+
+.theme-toggle circle {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+
+.theme-toggle path {
+  fill: currentcolor;
 }
 
 .data-age {
@@ -285,6 +344,11 @@ input[type='radio']:disabled {
 
 button:hover {
   background: var(--page);
+}
+
+button:disabled {
+  color: var(--ink-muted);
+  cursor: default;
 }
 
 .choices {
@@ -498,11 +562,15 @@ main > section {
   }
 }
 
+.actions,
 .tags {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   gap: var(--space-small);
+}
+
+.tags {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -518,6 +586,21 @@ main > section {
   border-radius: 1rem;
   font-size: var(--text-small);
   overflow-wrap: anywhere;
+}
+
+.download {
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  border-color: transparent;
+  background: none;
+  color: var(--link);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.download:hover {
+  border-color: var(--control-border);
+  background: var(--surface);
 }
 
 .cross {
@@ -616,7 +699,7 @@ main > section {
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 0.5rem 1.5rem rgb(44 35 25 / 20%);
+  box-shadow: 0 0.5rem 1.5rem light-dark(rgb(44 35 25 / 20%), rgb(0 0 0 / 60%));
   color: var(--ink);
   font-size: 0.9375rem;
   font-weight: 400;
@@ -802,18 +885,6 @@ summary {
   display: none;
 }
 
-/* Only the icon on phones, where the words would cover part of the city. */
-@media (max-width: 30rem) {
-  #map-size-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
 /* As wide as the page, and as high as the screen allows below the filter bar. */
 .map-card.expanded,
 .map-card.expanded + .map-table-card {
@@ -834,12 +905,36 @@ summary {
   font: inherit;
 }
 
-.leaflet-container .leaflet-control-attribution {
+/* Leaflet's own colours are for light pages only. The id wins over them, whichever styles come first. */
+#map-canvas {
+  background: var(--grid);
+}
+
+#map-canvas .leaflet-bar {
+  border: 1px solid var(--control-border);
+}
+
+#map-canvas :is(.leaflet-bar a, .leaflet-popup-content-wrapper, .leaflet-popup-tip) {
+  border-color: var(--border);
   background: var(--surface);
   color: var(--ink);
 }
 
-.leaflet-container .leaflet-control-attribution a {
+#map-canvas .leaflet-popup-close-button {
+  color: var(--ink-muted);
+}
+
+/* The map's pictures exist in light only. This turns them dark, and mutes them like the page. */
+[data-theme='dark'] .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) grayscale(0.7) sepia(0.45) brightness(0.9) contrast(0.85);
+}
+
+#map-canvas .leaflet-control-attribution {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+#map-canvas .leaflet-control-attribution a {
   color: var(--link);
   text-decoration: underline;
 }

@@ -3,11 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Before the page is drawn, or it would flash in the other theme. theme.ts takes over later.
+      (() => {
+        let theme = null;
+        try {
+          theme = localStorage.getItem('{{themeKey}}');
+        } catch {
+          // Storage is blocked.
+        }
+        if (theme !== 'light' && theme !== 'dark') {
+          theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
     <title>{{cityName}} 311 Dashboard</title>
-    <meta
-      name="description"
-      content="What people in {{cityName}} report to 311, where, and how fast the city resolves it."
-    />
+    <meta name="description" content="{{description}}" />
+    <link rel="canonical" href="{{pageUrl}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="{{cityName}} 311 Dashboard" />
+    <meta property="og:description" content="{{description}}" />
+    <meta property="og:url" content="{{pageUrl}}" />
+    <meta property="og:image" content="{{previewUrl}}" />
+    <meta property="og:image:width" content="{{previewWidth}}" />
+    <meta property="og:image:height" content="{{previewHeight}}" />
+    <meta property="og:image:alt" content="{{cityName}} 311 Dashboard. {{description}}" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link
       rel="icon"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%233a2a1b'/%3E%3Cpath d='M4 12V8M8 12V4M12 12V6' stroke='%23c4a484' stroke-width='2'/%3E%3C/svg%3E"
@@ -30,6 +53,13 @@
           <span aria-hidden="true">·</span>
           <a href="#about">About this data</a>
         </p>
+        <button type="button" id="theme-toggle" class="theme-toggle" hidden>
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6.25" />
+            <path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" />
+          </svg>
+          <span class="icon-label">Dark mode</span>
+        </button>
         <p id="data-age" class="data-age">{{dataAge}}</p>
       </div>
     </header>
@@ -109,7 +139,12 @@
           <p id="summary" class="summary">&nbsp;</p>
           <p id="origin" class="note">Loading data…</p>
         </div>
-        <ul id="active-filters" class="tags" aria-label="Active filters" hidden></ul>
+        <div class="actions">
+          <ul id="active-filters" class="tags" aria-label="Active filters" hidden></ul>
+          <button type="button" id="download" class="download" disabled>
+            Download these figures (CSV)
+          </button>
+        </div>
         <dl class="kpis">
           <div class="card">
             <dt>
@@ -322,7 +357,7 @@
                   <path class="icon-expand" d="M10 2h4v4M14 2L9 7M6 14H2v-4M2 14l5-5" />
                   <path class="icon-shrink" d="M9 3v4h4M9 7l5-5M7 13V9H3M7 9l-5 5" />
                 </svg>
-                <span id="map-size-label">Expand map</span>
+                <span id="map-size-label" class="icon-label">Expand map</span>
               </button>
               <div
                 id="map-canvas"

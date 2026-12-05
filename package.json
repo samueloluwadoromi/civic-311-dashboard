@@ -17,7 +17,8 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:a11y": "playwright test",
-    "snapshot": "node scripts/build-snapshot.mjs"
+    "snapshot": "node scripts/build-snapshot.mjs",
+    "previews": "node scripts/build-previews.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
