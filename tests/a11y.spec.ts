@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { addDays } from '../src/aggregate.ts';
 import { cities, dataPath, pagePath, settings, type CityConfig } from '../src/config.ts';
 import { daysRange, yearRange, type CityIndex, type Period } from '../src/period.ts';
@@ -71,9 +71,31 @@ async function openWithOnePoint(page: Page, city: CityConfig) {
   return point;
 }
 
+/** On phones, the filters are behind a button. */
+async function openFilters(page: Page) {
+  const toggle = page.locator('#filter-toggle');
+  if ((await toggle.isVisible()) && (await toggle.getAttribute('aria-expanded')) === 'false') {
+    await toggle.click();
+  }
+}
+
+async function choose(
+  page: Page,
+  name: Parameters<typeof filter>[1],
+  option: Parameters<Locator['selectOption']>[0],
+) {
+  await openFilters(page);
+  await filter(page, name).selectOption(option);
+}
+
+async function chooseLive(page: Page) {
+  await openFilters(page);
+  await page.getByRole('radio', { name: 'Live data' }).check();
+}
+
 /** Picks a date range and waits until its figures are on the page. */
 async function chooseRange(page: Page, range: string) {
-  await filter(page, 'range').selectOption(range);
+  await choose(page, 'range', range);
   await expect(status(page)).toContainText('from the saved snapshot');
 }
 
@@ -97,10 +119,16 @@ for (const city of cities) {
 
       test('with filters applied and every table open', async ({ page }) => {
         await chooseRange(page, shortRange);
-        await filter(page, 'area').selectOption({ index: city.areas.length });
-        await filter(page, 'type').selectOption({ index: 2 });
+        await choose(page, 'area', { index: city.areas.length });
+        await choose(page, 'type', { index: 2 });
         for (const toggle of await page.locator('summary').all()) await toggle.click();
         await expect(page.locator('#timeline-table')).toBeVisible();
+        await expectNoViolations(page);
+      });
+
+      test('with an explanation open', async ({ page }) => {
+        await page.locator('[popovertarget=help-median]').click();
+        await expect(page.locator('#help-median')).toBeVisible();
         await expectNoViolations(page);
       });
 
@@ -112,7 +140,7 @@ for (const city of cities) {
       });
 
       test('with a comparison and every table open', async ({ page }) => {
-        await filter(page, 'compare').selectOption('last-year');
+        await choose(page, 'compare', 'last-year');
         await expect(status(page)).toContainText('Compared with');
         for (const toggle of await page.locator('summary').all()) await toggle.click();
         await expect(page.locator('#timeline-legend')).toBeVisible();
@@ -122,7 +150,7 @@ for (const city of cities) {
       test('after a date range fails to load', async ({ page }) => {
         const initial = (await status(page).textContent()) ?? '';
         await page.route(`**/${dataPath(city, yearRange)}`, (route) => route.abort());
-        await filter(page, 'range').selectOption(yearRange);
+        await choose(page, 'range', yearRange);
         await expect(page.getByRole('alert')).toContainText('could not be loaded');
         await expect(filter(page, 'range')).toHaveValue(initialRange);
         await expect(status(page)).toHaveText(initial);
@@ -139,13 +167,14 @@ for (const city of cities) {
       if (city.live) {
         test('while live data is loading', async ({ page }) => {
           await page.route(dataService, () => {}); // Never answers.
-          await page.getByRole('radio', { name: 'Live data' }).check();
+          await chooseLive(page);
           await expect(page.getByRole('progressbar')).toBeVisible();
           await expectNoViolations(page);
         });
 
         test('after live data fails', async ({ page }) => {
           await page.route(dataService, (route) => route.fulfill({ status: 400, json: {} }));
+          await openFilters(page);
           await page.getByRole('radio', { name: 'Live data' }).click();
           await expect(page.getByRole('alert')).toContainText('Live data could not be loaded');
           await expect(page.getByRole('radio', { name: 'Snapshot' })).toBeChecked();
@@ -165,6 +194,11 @@ for (const city of cities) {
       });
 
       test('Tab reaches every control and leaves the map again', async ({ page }) => {
+        await openFilters(page);
+        await page.evaluate(() => {
+          (document.activeElement as HTMLElement).blur();
+          getSelection()?.setPosition(document.body, 0); // Where Tab starts from.
+        });
         const reached = new Set<string>();
         for (let presses = 0; presses < 200; presses += 1) {
           await page.keyboard.press('Tab');
@@ -172,13 +206,23 @@ for (const city of cities) {
             const element = document.activeElement;
             if (!element || element === document.body) return null;
             const { outlineStyle } = getComputedStyle(element);
+            const { left, top, width, height } = element.getBoundingClientRect();
             return {
               name: element.id || element.textContent.trim().replace(/\s+/g, ' '),
               hasOutline: outlineStyle !== 'none',
+              // Something else is on top when the filter bar covers the control.
+              isCovered: !document
+                .elementsFromPoint(
+                  left + Math.min(width, innerWidth) / 2,
+                  top + Math.min(height, 20) / 2,
+                )
+                .slice(0, 1)
+                .some((topmost) => element.contains(topmost) || topmost.contains(element)),
             };
           });
           if (!focused) break; // Past the last control, so nothing trapped the focus.
           expect(focused.hasOutline, `"${focused.name}" shows its focus`).toBe(true);
+          expect(focused.isCovered, `"${focused.name}" is covered`).toBe(false);
           reached.add(focused.name);
         }
         expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
@@ -193,6 +237,49 @@ for (const city of cities) {
           'map-canvas',
         ]) {
           expect([...reached]).toContain(name);
+        }
+      });
+
+      test('a control under the filter bar moves into view when it gets focus', async ({
+        page,
+      }) => {
+        const { hidden, checked } = await page.evaluate(() => {
+          const bar = document.getElementById('filters');
+          const controls = [
+            ...document.querySelectorAll<HTMLElement>('main :is(a, button, summary)'),
+          ].filter(
+            (element) =>
+              element.checkVisibility() && !element.closest('#map-canvas, .skip-link, [popover]'),
+          );
+          const isHidden = (element: HTMLElement) => {
+            element.blur();
+            scrollBy(0, element.getBoundingClientRect().top - 5);
+            element.focus();
+            const barEnd = bar?.getBoundingClientRect().bottom ?? 0;
+            return element.getBoundingClientRect().top < barEnd;
+          };
+          return {
+            hidden: controls
+              .filter(isHidden)
+              .map(({ ariaLabel, textContent }) => ariaLabel ?? textContent),
+            checked: controls.length,
+          };
+        });
+        expect(checked).toBeGreaterThan(5);
+        expect(hidden).toEqual([]);
+      });
+
+      test('a question mark opens its explanation, and Escape closes it', async ({ page }) => {
+        for (const button of await page.locator('main .help').all()) {
+          const text = page.locator(`#${(await button.getAttribute('popovertarget')) ?? ''}`);
+          await expect(button).toHaveAccessibleName(/^(About|How)/);
+          await expect(text).toBeHidden();
+          await button.press('Enter');
+          await expect(text).toBeVisible();
+          await expect(text).toBeInViewport({ ratio: 0.99 });
+          await page.keyboard.press('Escape');
+          await expect(text).toBeHidden();
+          await expect(button).toBeFocused();
         }
       });
 
@@ -225,32 +312,78 @@ for (const city of cities) {
       }
     });
 
+    test('phones fold the filters behind a button that says what is chosen', async ({ page }) => {
+      const toggle = page.locator('#filter-toggle');
+      test.skip(!(await toggle.isVisible()), 'There is room for the filters.');
+      await expect(toggle).toHaveText('Filters: Latest 30 days');
+      await expect(filter(page, 'area')).toBeHidden();
+      await toggle.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await filter(page, 'area').selectOption({ index: 1 });
+      await expect(toggle).toContainText(city.areas[0]?.label ?? '');
+      await filter(page, 'area').press('Escape');
+      await expect(filter(page, 'area')).toBeHidden();
+      await expect(toggle).toBeFocused();
+    });
+
+    test('the filter bar stays on screen, except on low screens', async ({ page }) => {
+      const barTop = () =>
+        page.evaluate(() => {
+          scrollTo(0, 1000);
+          return document.getElementById('filters')?.getBoundingClientRect().top;
+        });
+      expect(await barTop()).toBe(0);
+      // A laptop window at 200% zoom, or a phone on its side.
+      await page.setViewportSize({ width: 720, height: 400 });
+      expect(await barTop()).toBeLessThan(-100);
+    });
+
+    test('the page hardly moves while it loads', async ({ page }) => {
+      await page.addInitScript(() => {
+        const shifts = { total: 0 };
+        Object.assign(window, { shifts });
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            shifts.total += (entry as PerformanceEntry & { value: number }).value;
+          }
+        }).observe({ type: 'layout-shift', buffered: true });
+      });
+      await page.reload();
+      await expect(status(page)).toContainText('from the saved snapshot');
+      await page.waitForTimeout(500);
+      const total = await page.evaluate(
+        () => (window as unknown as { shifts: { total: number } }).shifts.total,
+      );
+      expect(total).toBeLessThan(0.1); // What Google calls good.
+    });
+
     test('filter changes are announced and reset returns to the start', async ({ page }) => {
       await expect(status(page)).toHaveRole('status');
       const initial = (await status(page).textContent()) ?? '';
-      await filter(page, 'area').selectOption({ index: 1 });
+      await choose(page, 'area', { index: 1 });
       await expect(status(page)).toContainText(city.areas[0]?.label ?? '');
+      await openFilters(page);
       await page.getByRole('button', { name: 'Reset filters' }).click();
       await expect(status(page)).toHaveText(initial);
     });
 
     test('months and the year are shown, named and described as such', async ({ page }) => {
       const heading = page.locator('#timeline-heading');
-      const estimateNote = page.locator('#estimate-note');
+      const medianNote = page.locator('#kpi-median-note');
       await expect(heading).toHaveText('Requests per day');
-      await expect(estimateNote).toBeHidden();
+      await expect(medianNote).not.toContainText('Estimate');
 
       await chooseRange(page, yearRange);
       await expect(heading).toHaveText('Requests per month');
       await expect(page.locator('#timeline-chart')).toHaveAccessibleName(/requests per month/);
-      await expect(estimateNote).toContainText('close estimates');
+      await expect(medianNote).toContainText('Estimate');
 
       const months = filter(page, 'range').locator('optgroup option');
       await expect(months).toHaveCount(settings.historyMonths);
       const month = (await months.last().getAttribute('value')) ?? '';
       await chooseRange(page, month);
       await expect(heading).toHaveText('Requests per day');
-      await expect(estimateNote).toBeHidden();
+      await expect(medianNote).not.toContainText('Estimate');
       const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0));
       await expect(page.locator('#timeline-table tbody tr')).toHaveCount(lastDay.getUTCDate());
     });
@@ -263,7 +396,7 @@ for (const city of cities) {
       await expect(page.locator('#timeline-legend')).toBeHidden();
       await expect(earlierDays).toHaveCount(0);
 
-      await filter(page, 'compare').selectOption('previous');
+      await choose(page, 'compare', 'previous');
       await expect(status(page)).toContainText('Compared with');
       await expect(page.locator('#kpi-total-change')).toContainText(/from [\d,]+$/);
       await expect(page.locator('#kpi-week-change')).toContainText(/from [\d.]+%$/);
@@ -274,6 +407,7 @@ for (const city of cities) {
         await expect(page.locator(`#${table}-table caption`)).toContainText('Earlier:');
       }
 
+      await openFilters(page);
       await page.getByRole('button', { name: 'Reset filters' }).click();
       await expect(page.locator('#kpi-total-change')).toBeHidden();
       await expect(filter(page, 'compare')).toHaveValue('none');
@@ -282,7 +416,7 @@ for (const city of cities) {
     test('the page says so when there is no earlier period', async ({ page }) => {
       const oldest = filter(page, 'range').locator('optgroup option').last();
       await chooseRange(page, (await oldest.getAttribute('value')) ?? '');
-      await filter(page, 'compare').selectOption('previous');
+      await choose(page, 'compare', 'previous');
       await expect(status(page)).toContainText('nothing to compare with');
       await expect(page.locator('#kpi-total-change')).toBeHidden();
     });
@@ -292,7 +426,7 @@ for (const city of cities) {
       await page.route(`**/${dataPath(city, `${initialRange}-previous`)}`, (route) =>
         route.abort(),
       );
-      await filter(page, 'compare').selectOption('previous');
+      await choose(page, 'compare', 'previous');
       await expect(page.getByRole('alert')).toContainText('could not be loaded');
       await expect(filter(page, 'compare')).toHaveValue('none');
       await expect(status(page)).toHaveText(initial);
@@ -300,7 +434,7 @@ for (const city of cities) {
 
     if (city.live) {
       test('live data is off for comparisons', async ({ page }) => {
-        await filter(page, 'compare').selectOption('previous');
+        await choose(page, 'compare', 'previous');
         await expect(page.getByRole('radio', { name: 'Live data' })).toBeDisabled();
       });
 
@@ -309,7 +443,7 @@ for (const city of cities) {
       }) => {
         await page.route(dataService, () => {}); // Never answers.
         const live = page.getByRole('radio', { name: 'Live data' });
-        await live.check();
+        await chooseLive(page);
         await chooseRange(page, yearRange);
         await expect(live).toBeDisabled();
         await expect(live).toHaveAccessibleDescription(/not months/);
@@ -338,7 +472,7 @@ for (const city of cities) {
           { range, compare: 'last-year' },
         ]);
         for (const { range, compare } of choices) {
-          await filter(page, 'compare').selectOption(compare);
+          await choose(page, 'compare', compare);
           await chooseRange(page, range);
           if (compare !== 'none') await expect(status(page)).toContainText('Compared with');
           // The figures of this range are loaded now, so the other filters apply at once.
@@ -371,7 +505,8 @@ for (const city of cities) {
       });
       const clipped = await page.evaluate(() =>
         [...document.querySelectorAll('h1, h2, h3, p, dt, dd, label, a, button, summary, th, td')]
-          .filter((element) => !element.closest('#map-canvas') && element.checkVisibility())
+          .filter((element) => !element.closest('#map-canvas, .visually-hidden'))
+          .filter((element) => element.checkVisibility())
           .filter(
             (element) => element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0,
           )
@@ -390,7 +525,7 @@ for (const city of cities) {
       if (city.live) {
         test('loading shows as text, without the moving bar', async ({ page }) => {
           await page.route(dataService, () => {}); // Never answers.
-          await page.getByRole('radio', { name: 'Live data' }).check();
+          await chooseLive(page);
           await expect(status(page)).toContainText('Loading live data');
           await expect(page.locator('#progress')).toBeHidden();
         });
@@ -416,6 +551,7 @@ for (const city of cities) {
     });
 
     test('live data is offered only where the city has it', async ({ page }) => {
+      await openFilters(page);
       await expect(page.getByRole('radio')).toHaveCount(city.live ? 2 : 0);
     });
 

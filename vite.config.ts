@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
-import { cities, pagePath, type CityConfig } from './src/config.ts';
+import { cities, dataPath, pagePath, settings, type CityConfig } from './src/config.ts';
+import { formatDay } from './src/format.ts';
+import type { CityIndex } from './src/period.ts';
+import { dataAgeNotice } from './src/state.ts';
 
 const escapeHtml = (text: string) =>
   text
@@ -15,13 +19,23 @@ function fillTemplate(html: string, city: CityConfig, base: string): string {
     const current = other === city ? ' aria-current="page"' : '';
     return `<li><a href="${escapeHtml(base + pagePath(other))}"${current}>${escapeHtml(other.name)}</a></li>`;
   });
+  const index = JSON.parse(
+    readFileSync(new URL(`public/${dataPath(city, 'index')}`, import.meta.url), 'utf8'),
+  ) as CityIndex;
   const values: Record<string, string> = {
+    dataEnd: index.data_end,
+    dataEndText: formatDay(index.data_end),
+    // As of the day it was saved. The page itself adds the warning about old copies.
+    dataAge: dataAgeNotice(index, index.generated_at.slice(0, 10)) ?? '',
     slug: city.slug,
     cityName: city.name,
     datasetName: city.dataset.name,
     datasetUrl: city.dataset.pageUrl,
     publisher: city.dataset.publisher,
     areaLabel: city.areaLabel,
+    // The charts and the table get their final size before the data arrives.
+    areaCount: String(city.areas.length),
+    typeCount: String(settings.topTypeCount),
     scopeNote: city.notes?.scope ?? '',
     typesNote: city.notes?.types ?? '',
     areasNote: city.notes?.areas ?? '',

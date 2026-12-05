@@ -24,6 +24,7 @@ import { createMap } from './map.ts';
 import { comparedRange, daysIn, type CityIndex, type Period } from './period.ts';
 import {
   dataAgeNotice,
+  summarizeFilters,
   readFilters,
   setUpFilters,
   viewFromPeriod,
@@ -48,6 +49,10 @@ const city = (() => {
 
 const setText = (id: string, text: string) => {
   byId(id, HTMLElement).textContent = text;
+};
+
+const setMeter = (id: string, share: number | null) => {
+  byId(id, HTMLElement).style.setProperty('--share', `${(share ?? 0) * 100}%`);
 };
 
 const seeTable = 'The same figures are in the table below.';
@@ -80,12 +85,11 @@ function renderOverview({ source, stats, start, end, unit, comparison }: Dashboa
     'kpi-week-change',
     comparison ? formatPointChange(weekShare(stats), weekShare(comparison.stats)) : '',
   );
-  setText(
-    'compare-note',
-    comparison
-      ? 'The share closed and the median are not compared. Requests from an earlier period have had more time to be closed, so it would look better on both.'
-      : '',
-  );
+  const notCompared = comparison ? 'Not compared' : '';
+  setText('kpi-closed-change', notCompared);
+  setText('kpi-median-change', notCompared);
+  setMeter('kpi-closed-meter', toShare(stats.closed, stats.total));
+  setMeter('kpi-week-meter', weekShare(stats));
   setText('kpi-median', formatDuration(stats.median_hours));
   setText(
     'kpi-median-note',
@@ -93,13 +97,7 @@ function renderOverview({ source, stats, start, end, unit, comparison }: Dashboa
       ? 'No closed requests to measure'
       : stats.p90_hours === null
         ? `Based on ${formatCount(stats.timed)} closed ${stats.timed === 1 ? 'request' : 'requests'}`
-        : `9 in 10 closed within ${formatDuration(stats.p90_hours)}`,
-  );
-  setText(
-    'estimate-note',
-    unit === 'month'
-      ? 'Times for 12 months are combined from the figures of each month, so they are close estimates. Counts are exact.'
-      : '',
+        : `${unit === 'month' ? 'Estimate. ' : ''}9 in 10 closed within ${formatDuration(stats.p90_hours)}`,
   );
 }
 
@@ -349,6 +347,24 @@ function describe(
   return `Showing ${formatRequests(stats.total)} from the ${origin}: ${parts.join(', ')}.${compared}`;
 }
 
+/** On phones the filters open and close. Everywhere, the page has to know how high their bar is. */
+function setUpFilterBar(): void {
+  const bar = byId('filters', HTMLElement);
+  const toggle = byId('filter-toggle', HTMLButtonElement);
+  const setOpen = (isOpen: boolean) => {
+    toggle.ariaExpanded = String(isOpen);
+  };
+  toggle.addEventListener('click', () => setOpen(toggle.ariaExpanded !== 'true'));
+  byId('filter-panel', HTMLElement).addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || toggle.ariaExpanded !== 'true') return;
+    setOpen(false);
+    toggle.focus();
+  });
+  new ResizeObserver(() =>
+    document.documentElement.style.setProperty('--filter-bar', `${bar.offsetHeight}px`),
+  ).observe(bar);
+}
+
 async function loadData<Content>(name: string, signal?: AbortSignal): Promise<Content> {
   const url = `${import.meta.env.BASE_URL}${dataPath(city, name)}`;
   const response = await fetch(url, signal ? { signal } : {});
@@ -361,6 +377,8 @@ async function start(): Promise<void> {
   const sourceForm = byId('source-form', HTMLFormElement);
   const liveChoice = byId('source-live', HTMLInputElement);
   const progress = byId('progress', HTMLProgressElement);
+  const main = byId('main', HTMLElement);
+  setUpFilterBar();
   const index = await loadData<CityIndex>('index');
 
   setUpFilters(city, filterForm, index);
@@ -376,6 +394,9 @@ async function start(): Promise<void> {
     asOf.dateTime = isLive ? view.end : index.data_end;
     asOf.textContent = formatDay(asOf.dateTime);
     setText('data-age', isLive ? '' : ageNotice);
+    // The figures are there, so the grey shapes can go. Charts and map measure their boxes after that.
+    delete main.dataset.loading;
+    setText('filter-summary', `: ${summarizeFilters(filterForm)}`);
     renderOverview(view);
     renderCharts(view);
     renderMap(view);
@@ -477,7 +498,10 @@ async function start(): Promise<void> {
             (filterForm.elements.namedItem(name) as HTMLSelectElement).value = value as string;
           }
           render();
-        } else setText('status', '');
+        } else {
+          delete main.dataset.loading;
+          setText('status', '');
+        }
         setText(
           'error',
           isFirst
@@ -500,6 +524,7 @@ async function start(): Promise<void> {
 
 start().catch((error: unknown) => {
   console.error(error);
+  delete byId('main', HTMLElement).dataset.loading;
   setText('status', '');
   setText('error', 'The data could not be loaded. Reload the page to try again.');
 });

@@ -78,13 +78,18 @@ export function createMap(
   // The plugin runs on Leaflet 1.9, but its type declarations extend the classes of Leaflet 2.
   map.addLayer(markers as unknown as L.Layer);
 
-  let shownArea = ALL;
+  // The map's box grows and shrinks with the cards beside it.
+  new ResizeObserver(() => map.invalidateSize({ animate: false })).observe(container);
+
+  let shownArea: string | null = null;
   return ({ filters, points }) => {
     markers.clearLayers();
     markers.addLayers(points.map((point) => createMarker(city, point)));
 
     // Move only when the area changes, so other filters keep the reader's position.
     if (filters.area === shownArea) return;
+    const isFirst = shownArea === null;
+    if (isFirst) map.invalidateSize({ animate: false });
     shownArea = filters.area;
     if (shownArea !== ALL && points.length > 0) {
       map.fitBounds(new L.LatLngBounds(points.map(({ lat, lng }) => [lat, lng])), {
@@ -93,7 +98,7 @@ export function createMap(
         animate,
       });
     } else {
-      map.fitBounds(cityBounds, { animate });
+      map.fitBounds(cityBounds, { animate: animate && !isFirst });
     }
   };
 }

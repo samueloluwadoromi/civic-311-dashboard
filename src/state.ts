@@ -173,6 +173,14 @@ export function setUpFilters(city: CityConfig, form: HTMLFormElement, index: Cit
   );
 }
 
+/** The chosen date range, and any other filter that is not on its first option. */
+export function summarizeFilters(form: HTMLFormElement): string {
+  return [...form.querySelectorAll('select')]
+    .filter(({ name, selectedIndex }) => name === 'range' || selectedIndex > 0)
+    .map(({ selectedOptions }) => selectedOptions[0]?.text)
+    .join(', ');
+}
+
 export function readFilters(form: HTMLFormElement): Filters {
   const read = (name: string) => new FormData(form).get(name) as string;
   return {

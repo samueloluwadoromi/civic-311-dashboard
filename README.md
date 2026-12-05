@@ -6,7 +6,7 @@ It is a static site. It has no server, no database, no accounts and no API keys,
 
 **Live demo:** <https://samueloluwadoromi.github.io/civic-311-dashboard/>
 
-![The dashboard, showing filters, four key figures with a comparison, and three charts](docs/screenshot.png)
+![The dashboard, showing a filter bar, four key figures with a comparison, and a chart of requests per day](docs/screenshot.png)
 
 ## What it shows
 
@@ -15,6 +15,8 @@ It is a static site. It has no server, no database, no accounts and no API keys,
 - The most common complaint types, the median hours to close by area (such as boroughs or council districts), and requests per day or month
 - A clustered map of sampled requests, next to a table that counts all of them
 - Filters for date range, area and complaint type, which update everything on the page. The date ranges are the latest 7 or 30 days, the latest 12 full months, and each of the last 24 months.
+- The filters stay on screen while you scroll. On phones they fold behind a button that says what is chosen.
+- Short explanations of how each figure is measured, behind a question mark
 - A switch between the saved snapshot and live data, for New York and Austin, for the latest 7 or 30 days without a comparison
 - A warning when a city has stopped publishing, or when the saved copy has not been refreshed
 - Links between the cities. They are not ranked against each other, because each names and closes requests in its own way.
@@ -91,12 +93,14 @@ The target is WCAG 2.1 level AA.
 - A table of requests by area as the text alternative to the map
 - A status line that announces new results, loading and errors
 - Selected items are marked with bold text and a symbol, not only with colour
+- The filter bar never hides the control that has the focus, and it does not stick on low or zoomed-in screens
+- Explanations open with a click, a tap or the keyboard, never only by pointing at something
 - No animation for people who prefer reduced motion
 - Reflow down to 320 pixels wide
 
 **How it is tested**
 
-[Playwright](https://playwright.dev) and [axe](https://github.com/dequelabs/axe-core) test every city's page at desktop and phone width, on every pull request and before every deployment. Any axe violation fails the build, whatever its severity. The tests also cover keyboard use, reflow with every area and complaint type in several date ranges, comparisons, failures, text spacing and reduced motion.
+[Playwright](https://playwright.dev) and [axe](https://github.com/dequelabs/axe-core) test every city's page at desktop and phone width, on every pull request and before every deployment. Any axe violation fails the build, whatever its severity. The tests also cover keyboard use, the filter bar, explanations, how much the page moves while loading, reflow with every area and complaint type in several date ranges, comparisons, failures, text spacing and reduced motion.
 
 Axe skips a rule when the rule itself crashes, and then still reports no violations. Leaflet's map tiles caused exactly that for colour contrast, so the tests also fail when a rule crashes or when hardly any contrast was measured.
 
@@ -122,7 +126,9 @@ Axe skips a rule when the rule itself crashes, and then still reports no violati
 
 **One page per city.** The build makes a separate page for each city out of `index.html`. Every page has its own title and address, can be shared, and the links between them work like any other link. The first city is the home page.
 
-**No framework.** Each page is one screen with three selects and a switch. TypeScript modules, Chart.js and Leaflet are enough.
+**Explanations use the browser's own popovers.** They open, close with Escape and return the focus without any code here. Browsers that cannot place them next to their button show them in the middle of the screen.
+
+**No framework.** Each page is one screen with four selects and a switch. TypeScript modules, Chart.js and Leaflet are enough.
 
 **No API key.** None was needed when this was built in December 2026. If a city starts to require one, its snapshot still works, but live mode and the weekly refresh stop.
 
