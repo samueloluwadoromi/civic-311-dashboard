@@ -106,6 +106,7 @@ The target is WCAG 2.1 level AA.
 - The filter bar never hides the control that has the focus, and it does not stick on low or zoomed-in screens
 - Explanations open with a click, a tap or the keyboard, never only by pointing at something
 - No animation for people who prefer reduced motion
+- A dark theme with the same contrast as the light one, which follows the device's setting
 - Reflow down to 320 pixels wide
 
 **How it is tested**

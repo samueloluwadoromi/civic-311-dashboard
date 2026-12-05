@@ -924,6 +924,17 @@ summary {
   color: var(--ink-muted);
 }
 
+/*
+ * The map often starts between two pixels, because the text above it does. On sharp screens the
+ * tiles then leave thin lines between each other. One pixel more makes them overlap, so the next
+ * tile covers the line. Leaflet's own remedy adds overlapping colours up, so it has to go.
+ */
+#map-canvas img.leaflet-tile {
+  width: 257px !important;
+  height: 257px !important;
+  mix-blend-mode: normal;
+}
+
 /* The map's pictures exist in light only. This turns them dark, and mutes them like the page. */
 [data-theme='dark'] .leaflet-tile-pane {
   filter: invert(1) hue-rotate(180deg) grayscale(0.7) sepia(0.45) brightness(0.9) contrast(0.85);

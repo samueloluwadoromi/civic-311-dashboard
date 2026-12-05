@@ -22,9 +22,6 @@ const filter = (page: Page, name: 'range' | 'area' | 'type' | 'compare') =>
  * So this also fails when a rule crashed or when hardly any contrast was measured.
  */
 async function expectNoViolations(page: Page): Promise<void> {
-  // Leaflet blends its tiles in a mode that crashes axe's contrast rule. Opaque tiles look the same without it.
-  await page.addStyleTag({ content: '.leaflet-tile { mix-blend-mode: normal !important; }' });
-
   // Markers fade in for a moment after the map zooms. Half transparent text has no contrast yet.
   await expect
     .poll(() =>
@@ -659,6 +656,69 @@ for (const city of cities) {
       const restored = await size();
       expect([restored.width, restored.height]).toEqual([before.width, before.height]);
       await expect.poll(zoomOf).toBe(before.zoom);
+    });
+
+    test.describe('on a sharp screen', () => {
+      test.use({ deviceScaleFactor: 2, colorScheme: 'dark' });
+
+      test('the map shows no lines between its tiles, wherever it starts', async ({ page }) => {
+        const gray = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 256;
+          const context = canvas.getContext('2d');
+          if (context) context.fillStyle = 'rgb(128, 128, 128)';
+          context?.fillRect(0, 0, 256, 256);
+          return canvas.toDataURL().split(',')[1] ?? '';
+        });
+        await page.route('https://tile.openstreetmap.org/**', (route) =>
+          route.fulfill({ contentType: 'image/png', body: Buffer.from(gray, 'base64') }),
+        );
+        const map = page.locator('#map-canvas');
+        await page.reload();
+        // Text above the map can end between two pixels, and so can the map.
+        await page.addStyleTag({
+          content: `#map-canvas { top: 0.3px; left: 0.3px; }
+            .leaflet-marker-pane, .leaflet-control-container, .map-size { display: none; }`,
+        });
+        await map.scrollIntoViewIfNeeded();
+        await expect(map.locator('.leaflet-tile-loaded')).not.toHaveCount(0);
+        for (const zoom of ['in', 'out', 'out']) {
+          await page.waitForTimeout(600); // Until the tiles faded in.
+          const picture = (await map.screenshot()).toString('base64');
+          const lines = await page.evaluate(async (data) => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${data}`;
+            await image.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = image.width;
+            canvas.height = image.height;
+            const context = canvas.getContext('2d');
+            context?.drawImage(image, 0, 0);
+            const pixels = context?.getImageData(0, 0, image.width, image.height).data ?? [];
+            const centre =
+              (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4;
+            const reference = [0, 1, 2].map((offset) => pixels[centre + offset] ?? 0);
+            let differing = 0;
+            // Leaves out the rounded corners.
+            for (let y = 16; y < image.height - 16; y += 1) {
+              for (let x = 16; x < image.width - 16; x += 1) {
+                const start = (y * image.width + x) * 4;
+                const distance = Math.max(
+                  ...reference.map((value, offset) =>
+                    Math.abs((pixels[start + offset] ?? 0) - value),
+                  ),
+                );
+                if (distance > 2) differing += 1;
+              }
+            }
+            return differing;
+          }, picture);
+          expect(lines, `pixels that differ from the tiles, before zooming ${zoom}`).toBe(0);
+          await page
+            .locator(`.leaflet-control-zoom-${zoom}`)
+            .evaluate((button: HTMLElement) => button.click());
+        }
+      });
     });
 
     test('months and the year are shown, named and described as such', async ({ page }) => {
