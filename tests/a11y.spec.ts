@@ -108,6 +108,37 @@ const seriesColor = (page: Page) =>
     return color;
   });
 
+/** The colours of the axis labels of the timeline: the ones left of it and the ones below it. */
+const axisLabelColors = (page: Page) =>
+  page.locator('#timeline-chart').evaluate((canvas: HTMLCanvasElement) => {
+    // Opaque pixels are the cores of the letters, which have the exact colour of the text.
+    const mostCommon = (x: number, y: number, width: number, height: number) => {
+      const { data } = canvas.getContext('2d')!.getImageData(x, y, width, height);
+      const counts = new Map<string, number>();
+      for (let index = 0; index < data.length; index += 4) {
+        if (data[index + 3] !== 255) continue;
+        const color = `rgb(${data.slice(index, index + 3).join(', ')})`;
+        counts.set(color, (counts.get(color) ?? 0) + 1);
+      }
+      return [...counts].sort(([, one], [, other]) => other - one)[0]?.[0];
+    };
+    const ratio = canvas.width / canvas.clientWidth;
+    return [
+      mostCommon(0, 0, Math.round(24 * ratio), canvas.height),
+      mostCommon(0, canvas.height - Math.round(10 * ratio), canvas.width, Math.round(10 * ratio)),
+    ];
+  });
+/** The colour of a design token in the current theme. */
+const tokenColor = (page: Page, name: string) =>
+  page.evaluate((token) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(--${token})`;
+    document.body.append(probe);
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  }, name);
+
 /** On phones, the filters are behind a button. */
 async function openFilters(page: Page) {
   const toggle = page.locator('#filter-toggle');
@@ -944,6 +975,17 @@ for (const city of cities) {
       expect(await background()).toBe(dark);
       await page.emulateMedia({ colorScheme: 'light' });
       await expect.poll(background).toBe(light);
+    });
+
+    test('the axis labels change colour with the theme', async ({ page }) => {
+      const labels = async () => {
+        const expected = await tokenColor(page, 'ink-muted');
+        return (await axisLabelColors(page)).every((color) => color === expected);
+      };
+      await expect.poll(labels).toBe(true);
+      await page.getByRole('button', { name: 'Dark mode' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect.poll(labels).toBe(true);
     });
 
     // The same code for every city, and slow.

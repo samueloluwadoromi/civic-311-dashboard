@@ -71,6 +71,13 @@ export function setUpCharts(): void {
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.font.size = 13;
   Chart.defaults.plugins.tooltip.displayColors = false;
+  // Chart.js copies the axis defaults into each chart when it makes the chart, so colours set
+  // later would never reach it. Functions look the colour up each time the axis is drawn.
+  Chart.defaults.set('scale', {
+    ticks: { color: () => color('ink-muted') },
+    grid: { color: () => color('border') },
+    border: { color: () => color('border') },
+  });
   updateChartColors();
 }
 

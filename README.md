@@ -6,7 +6,12 @@ It is a static site. It has no server, no database, no accounts and no API keys,
 
 **Live demo:** <https://samueloluwadoromi.github.io/civic-311-dashboard/>
 
-![The dashboard, showing a filter bar, four key figures with a comparison, and a chart of requests per day](docs/screenshot.png)
+![A short tour of the New York City page: comparing with last year, clicking a bar to filter by Heat/Hot Water, expanding the map, and switching to dark mode](docs/demo.gif)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img src="docs/screenshot.png" alt="The New York City page for Brooklyn, compared with the same period last year: the summary sentence, four key figures, requests per day, the top complaint types, median hours to close by borough, the map and the table by borough">
+</picture>
 
 ## What it shows
 
